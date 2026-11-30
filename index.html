@@ -768,6 +768,56 @@ body{overflow-x:hidden}
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rv-where{font-family:'DM Mono',monospace;font-size:10px;color:var(--tx3);flex:1 1 200px;
   min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+
+/* ── TRANSFERS AND ROSTERS ON A PHONE ──────────────────────────────
+   Both views were built after the 768px block above and had NO mobile rules
+   at all. Measured at 390×844 on 2026-11-30 with the real renderers:
+
+     • the flow diagram is `width:100%` over a ~1100px viewBox, so it scaled
+       to about 4px of text — present, and unreadable;
+     • `.rv-row` is a single non-wrapping flex line, so the PLAYER NAME — the
+       one thing the row exists for — ellipsed to "Harrison P…" while the
+       PLAYED/REGISTERED badge kept its full width;
+     • the club index ellipsed both the club and its counts;
+     • nothing overflowed the viewport, which is why there was no scrollbar to
+       drag: `.main` is `overflow-x:clip`, so anything too wide is simply gone.
+
+   ⚠️ SHRINK THE CHROME, NOT THE CONTENT. The diagram is the one thing that
+   cannot usefully shrink, so it gets its natural width back and a scroll
+   container of its own rather than being squeezed to fit. */
+@media(max-width:768px){
+  /* The diagram: legible at its own size, scrolled sideways. The wrapper
+     scrolls, not the page — `.main` clips, so a page-level overflow would be
+     unreachable. */
+  .tvs-flow{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .tvs-flow > svg{min-width:720px;display:block}
+  .tvs-flow-hd{position:sticky;left:0}
+
+  /* A roster row wraps instead of compressing. The name is never truncated;
+     the detail, the career line and the badges fall to the next line. */
+  .rv-row{flex-wrap:wrap;row-gap:2px;padding:7px 8px}
+  .rv-nm{flex:1 1 100%;white-space:normal;overflow:visible;text-overflow:clip}
+  .rv-prev,.rv-car,.rv-det,.rv-where{flex:1 1 auto;white-space:normal;overflow:visible;
+    text-overflow:clip;min-width:0}
+  .rv-right{margin-left:auto;flex-shrink:0}
+
+  /* A transfer row already wraps; stop the name reserving 150px of a 366px
+     line, which forced the move onto a third row. */
+  .tv-name{min-width:0;flex:1 1 100%}
+  .tv-move{flex:1 1 100%}
+  .tv-teams{flex:1 1 100%}
+
+  /* Selects size themselves to their widest option — "Norwood (Eastern
+     Football Netball League)" is 41 characters. Cap them and let the bar wrap. */
+  #transfers-view select,.rv-sel{max-width:100%;flex:1 1 150px;min-width:0}
+  #tv-search,#rv-search{flex:1 1 100%;min-width:0}
+
+  /* Six numeric columns on a 366px line: the two subsets go, and the ? About
+     entry keeps explaining them. The club and the three headline figures stay. */
+  .tvs-tbl th:nth-child(5),.tvs-tbl td:nth-child(5),
+  .tvs-tbl th:nth-child(6),.tvs-tbl td:nth-child(6){display:none}
+  .tvs-tbl td:first-child{word-break:break-word}
+}
 </style>
 </head>
 <body>
