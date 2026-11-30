@@ -777,7 +777,7 @@ body{overflow-x:hidden}
 <div id="toast-host"></div>
 <header class="hdr">
   <div class="logo">Local Footy <span>Dashboard</span></div>
-  <span class="hdr-meta" style="font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:var(--gold);background:rgba(240,192,64,0.1);border:1px solid rgba(240,192,64,0.25);border-radius:4px;padding:2px 8px">v1.41</span>
+  <span class="hdr-meta" style="font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:var(--gold);background:rgba(240,192,64,0.1);border:1px solid rgba(240,192,64,0.25);border-radius:4px;padding:2px 8px">v1.42</span>
   <span id="dev-badge" style="display:none;font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:#f97316;background:rgba(249,115,22,0.1);border:1px solid rgba(249,115,22,0.3);border-radius:4px;padding:2px 8px">DEV MODE</span>
   <button class="hdr-btn" id="filter-toggle" onclick="toggleSidebar()" style="display:none">⊟ Filters</button>
   <span class="fv-switch" id="view-switch" style="display:none">
@@ -976,8 +976,7 @@ body{overflow-x:hidden}
                style="background:var(--s2);color:var(--tx);border:1px solid var(--b1);border-radius:var(--r);
                       padding:6px 10px;font-family:'DM Mono',monospace;font-size:12px;min-width:200px">
         <span class="fv-switch">
-          <button id="tvs-out" class="on" onclick="setTransferSort('out')">CLUB LEFT</button>
-          <button id="tvs-in"             onclick="setTransferSort('in')">CLUB JOINED</button>
+          <button id="tvs-club" class="on" onclick="setTransferSort('club')">BY CLUB</button>
           <button id="tvs-comp"           onclick="setTransferSort('comp')">BY COMP</button>
           <button id="tvs-grade"          onclick="setTransferSort('grade')">BY GRADE</button>
           <button id="tvs-name"           onclick="setTransferSort('name')">BY NAME</button>
@@ -1292,7 +1291,7 @@ body{overflow-x:hidden}
       <div style="display:flex;flex-direction:column;gap:10px">
         <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;padding:6px 10px;background:var(--s2);border-radius:var(--r)">
           <span style="color:var(--tx3);font-family:'DM Mono',monospace;letter-spacing:0.5px">VERSION</span>
-          <span style="color:var(--gold);font-family:'DM Mono',monospace;font-weight:500">v1.41</span>
+          <span style="color:var(--gold);font-family:'DM Mono',monospace;font-weight:500">v1.42</span>
         </div>
 
 
@@ -1475,6 +1474,11 @@ function buildHash() {
     // shared rosters link as the club is.
     if (S.rosterAge) p.push(['ra', S.rosterAge]);
     if (S.rosterGrade) p.push(['rg', S.rosterGrade]);
+    // ⚠️ THE SEARCH AND THE SOURCE SWITCH TRAVEL TOO. "Look him up" and
+    // "who has signed but not played" are both things you send someone, and
+    // neither could be sent. 'all' is the default and is omitted.
+    if (S.rosterSearch) p.push(['rq', S.rosterSearch]);
+    if (S.rosterSource && S.rosterSource !== 'all') p.push(['rp', S.rosterSource]);
   }
 
   // ── TRANSFERS VIEW STATE ──────────────────────────────────────────────────
@@ -1491,11 +1495,20 @@ function buildHash() {
     // NOT the default. null means not yet resolved and travels as nothing.
     if (S.transferYear !== null) p.push(['ts', S.transferYear || 'all']);
     if (S.transferKind && S.transferKind !== 'all') p.push(['tk', S.transferKind]);
-    if (S.transferSort && S.transferSort !== 'out') p.push(['to', S.transferSort]);
+    if (S.transferSort && S.transferSort !== 'club') p.push(['to', S.transferSort]);
     if (S.transferView && S.transferView !== 'list') p.push(['tv', S.transferView]);
     if (S.transferFlow) p.push(['tf', S.transferFlow]);
     if (S.transferTeam) p.push(['tt', S.transferTeam]);
     if (S.transferFlowBy && S.transferFlowBy !== 'teams') p.push(['tm', S.transferFlowBy]);
+    if (S.transferSearch) p.push(['tq', S.transferSearch]);
+    // ⚠️ THE SUMMARY SORT NOW TRAVELS, reversing the v1.33 decision that
+    // called it a personal preference. "Look at who is haemorrhaging players"
+    // IS the sort — a link to the table ordered by NET descending carries the
+    // whole point, and landing the reader on A–Z throws it away. One key,
+    // `key:dir`, because the two are meaningless apart.
+    if (S.transferSumKey !== 'club' || S.transferSumDir !== 1) {
+      p.push(['tu', S.transferSumKey + ':' + S.transferSumDir]);
+    }
   }
 
   // ── FINALS VIEW STATE ─────────────────────────────────────────────────────
@@ -1558,9 +1571,10 @@ function parseHash(h) {
 // "reset first" comments. Everything transfers-related lives here.
 function resetTransferState() {
   S.transferComp = ''; S.transferGrade = ''; S.transferClub = '';
-  S.transferKind = 'all'; S.transferSort = 'out'; S.transferView = 'list';
+  S.transferKind = 'all'; S.transferSort = 'club'; S.transferView = 'list';
   S.transferFlow = ''; S.transferFlowBy = 'teams'; S.transferYear = null;
-  S.transferTeam = '';
+  S.transferTeam = ''; S.transferSearch = '';
+  S.transferSumKey = 'club'; S.transferSumDir = 1;
 }
 function applyTransferURL(u) {
   if (!u) return;
@@ -1570,7 +1584,11 @@ function applyTransferURL(u) {
   // 'all' is the explicit every-season choice; anything else is a year.
   if (u.ts) S.transferYear = (u.ts === 'all') ? '' : u.ts;
   if (['all', 'between', 'in-season', 'lead'].includes(u.tk)) S.transferKind = u.tk;
-  if (['out', 'in', 'comp', 'grade', 'name'].includes(u.to)) S.transferSort = u.to;
+  // ⚠️ 'out' AND 'in' ARE OLD LINKS, not current values. CLUB LEFT and
+  // CLUB JOINED were one grouping wearing two buttons; both now mean 'club'.
+  // A link someone was sent last week must still land on the right view.
+  if (['club', 'out', 'in'].includes(u.to)) S.transferSort = 'club';
+  else if (['comp', 'grade', 'name'].includes(u.to)) S.transferSort = u.to;
   if (['list', 'summary'].includes(u.tv)) S.transferView = u.tv;
   if (['teams', 'clubs'].includes(u.tm)) S.transferFlowBy = u.tm;
   // ⚠️ A FLOW IMPLIES THE SUMMARY VIEW. The panel is only drawn there, so a
@@ -1578,6 +1596,16 @@ function applyTransferURL(u) {
   // diagram silently not shown.
   if (u.tf) S.transferFlow = u.tf;
   if (u.tt) S.transferTeam = u.tt;
+  if (u.tq) S.transferSearch = u.tq;
+  // Validated, not trusted: a hand-edited key must not sort on a column that
+  // does not exist and render a table ordered by undefined.
+  if (u.tu) {
+    const [k, d] = String(u.tu).split(':');
+    if (['club', 'out', 'in', 'net', 'mid', 'lead'].includes(k)) {
+      S.transferSumKey = k;
+      S.transferSumDir = (d === '-1') ? -1 : 1;
+    }
+  }
 }
 
 const URL_PUSH_KEYS = ['y', 'c', 'v', 'fm'];
@@ -1807,7 +1835,7 @@ let S = {
   transfersState: undefined,
   transfersError: '',
   transferSearch: '',
-  transferSort: 'out',     // 'out' (club left) | 'in' (club joined) | 'name'
+  transferSort: 'club',    // 'club' | 'comp' | 'grade' | 'name'
   transferKind: 'all',     // 'all' | 'between' | 'in-season' | 'lead'
   transferComp: '',        // '' = every competition
   transferGrade: '',       // '' = every age
@@ -2908,7 +2936,7 @@ function loadTransfers() {
   return transfersLoading;
 }
 
-function setTransferSearch(v) { S.transferSearch = String(v || ''); renderTransfers(); }
+function setTransferSearch(v) { S.transferSearch = String(v || ''); renderTransfers(); syncURL(); }
 function setTransferSort(v) {
   S.transferSort = v;
   syncTransferToggles();
@@ -2929,6 +2957,7 @@ function setTransferSum(k) {
   if (S.transferSumKey === k) S.transferSumDir = -S.transferSumDir;
   else { S.transferSumKey = k; S.transferSumDir = (k === 'club') ? 1 : -1; }
   renderTransfers();
+  syncURL();
 }
 function setTransferYear(v) {
   S.transferYear = (v === '\u0000') ? '' : String(v || '');
@@ -2967,12 +2996,31 @@ function syncTransferToggles() {
     const b = document.getElementById(id);
     if (b) b.classList.toggle('on', !!yes);
   };
-  ['out','in','comp','grade','name'].forEach(k =>
+  ['club','comp','grade','name'].forEach(k =>
     on('tvs-' + k, k === S.transferSort));
   [['all','tvk-all'],['between','tvk-between'],['in-season','tvk-in'],
    ['lead','tvk-lead']].forEach(([k, id]) => on(id, k === S.transferKind));
   on('tvv-list', S.transferView !== 'summary');
   on('tvv-summary', S.transferView === 'summary');
+  // ⚠️ THE SEARCH BOX IS A CONTROL LIKE THE REST. A link carrying `tq`
+  // filtered the list while the box sat empty, which is the same class of lie
+  // the LIST button told at v1.39 — state applied, control not drawn from it.
+  const q = document.getElementById('tv-search');
+  if (q && q.value !== (S.transferSearch || '')) q.value = S.transferSearch || '';
+}
+
+// ⚠️ THE SAME THREE DEFECTS WERE IN ROSTERS, UNFIXED. The source switch
+// was painted only by its own setter, so `rp` from a link left ALL lit; and
+// neither setRosterSearch nor setRosterSource called saveFilters, which is
+// what carries syncURL — so both could be read from a link and never written
+// to one. One writer here, called by the setter and by both URL readers.
+function syncRosterControls() {
+  [['all', 'rvs-all'], ['p', 'rvs-p'], ['r', 'rvs-r']].forEach(([k, id]) => {
+    const b = document.getElementById(id);
+    if (b) b.classList.toggle('on', k === (S.rosterSource || 'all'));
+  });
+  const q = document.getElementById('rv-search');
+  if (q && q.value !== (S.rosterSearch || '')) q.value = S.rosterSearch || '';
 }
 function setTransferView(v) {
   S.transferView = v;
@@ -3902,34 +3950,12 @@ function renderTransfers() {
     return;
   }
 
-  // ⚠️ DIRECTION, THEN AGE, THEN NAME — and the direction is relative to the
-  // CLUB THE GROUP IS ABOUT, not to the row. CLUB LEFT puts that club's
-  // departures first, CLUB JOINED its arrivals; both groups hold the same rows.
-  //
-  // ⚠️ A LEAD GOES LAST. It has no season and no date, so it is neither an in
-  // nor an out, and sorting it as one would assert a direction the data does
-  // not carry.
-  //
-  // Age uses rvAgeRank, so U9 precedes U10 here exactly as in ROSTERS. A plain
-  // string sort puts U10 before U9.
-  const tvRowOrder = (club, ignoreDirection, inFirst) => (a, b) => {
-    if (!ignoreDirection) {
-      // IN or OUT relative to THIS GROUP'S club, never to the row. `inFirst`
-      // is what CLUB JOINED now changes: the group holds the same rows either
-      // way, and only the order moves.
-      const dir = (t) => t.kind === 'lead' ? 2
-        : (t.toClubName === club) === !!inFirst ? 0 : 1;
-      const d = dir(a) - dir(b);
-      if (d) return d;
-    } else if ((a.kind === 'lead') !== (b.kind === 'lead')) {
-      return a.kind === 'lead' ? 1 : -1;
-    }
-    const ra = rvAgeRank(a.age), rb = rvAgeRank(b.age);
-    if (ra !== rb) return ra - rb;
-    const sa = String(a.age || ''), sb = String(b.age || '');
-    if (sa !== sb) return sa.localeCompare(sb);
-    return String(a.name || '').localeCompare(String(b.name || ''));
-  };
+  // ⚠️ `tvRowOrder` LIVED HERE AND WAS NEVER CALLED. It ordered a single
+  // run of rows by direction, then age, then name — the v1.21 behaviour that
+  // v1.26 replaced with headed OUT and IN sections, each sorted by
+  // `byAgeThenName`. The function and its comment survived the change and
+  // described a behaviour the view no longer had, which is worse than no
+  // comment. Deleted at v1.42.
 
   const rowHtml = (t, club) => {
     const kind = t.kind === 'in-season'
@@ -4004,7 +4030,6 @@ function renderTransfers() {
       .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')))
       .map(t => rowHtml(t, null)).join(''));
   } else {
-    const byJoined = S.transferSort === 'in';
     const byComp = S.transferSort === 'comp';
     const byGrade = S.transferSort === 'grade';
     const byClub = !byComp && !byGrade;
@@ -4084,15 +4109,19 @@ function renderTransfers() {
         'title="Show where this club\u2019s players came from and went to">' +
         tvEsc(club) + '</span>' +
         '<span class="tv-count">' +
-        (byJoined ? inn.length + ' in · ' + out.length + ' out'
-                  : out.length + ' out · ' + inn.length + ' in') +
+        out.length + ' out · ' + inn.length + ' in' +
         (away ? '<span class="tv-permit" title="Played in this club\u2019s teams on a ' +
           'permit and have not come back. Registered to another club, so not ' +
           'counted as transfers in or out.">' + ' · ' + away +
           ' permit player' + (away === 1 ? '' : 's') + ' not returning</span>' : '') +
         '</span></div>');
-      for (const [t, l] of (byJoined ? [['IN', inn], ['OUT', out]]
-                                     : [['OUT', out], ['IN', inn]])) {
+      // ⚠️ OUT THEN IN, ALWAYS. CLUB LEFT and CLUB JOINED were two buttons
+      // for one grouping: they swapped which section came first and which of
+      // the two numbers led the heading, and changed nothing else — not the
+      // rows, not their order within a section, not the grouping. Two controls
+      // that look like filters and only reorder two lines are worse than one
+      // control, so they are now BY CLUB.
+      for (const [t, l] of [['OUT', out], ['IN', inn]]) {
         parts.push(section(t, l, club));
       }
     }
@@ -4281,14 +4310,12 @@ function setRosterSeason(v) {
 function setRosterAge(v)   { S.rosterAge = String(v || ''); saveFilters(); renderRosters(); }
 function setRosterGrade(v) { S.rosterGrade = String(v || ''); saveFilters(); renderRosters(); }
 function setRosterClub(v)   { S.rosterClub = String(v || ''); saveFilters(); renderRosters(); }
-function setRosterSearch(v) { S.rosterSearch = String(v || ''); renderRosters(); }
+function setRosterSearch(v) { S.rosterSearch = String(v || ''); renderRosters(); syncURL(); }
 function setRosterSource(v) {
   S.rosterSource = v;
-  [['all','rvs-all'],['p','rvs-p'],['r','rvs-r']].forEach(([k, id]) => {
-    const b = document.getElementById(id);
-    if (b) b.classList.toggle('on', k === v);
-  });
+  syncRosterControls();
   renderRosters();
+  syncURL();
 }
 function resetRosterFilters() {
   S.rosterClub = ''; S.rosterSearch = ''; S.rosterAge = ''; S.rosterGrade = '';
@@ -10484,6 +10511,9 @@ async function init() {
     if (S.view === 'rosters') {
       if (_url.ra) S.rosterAge = _url.ra;
       if (_url.rg) S.rosterGrade = _url.rg;
+      if (_url.rq) S.rosterSearch = _url.rq;
+      if (['p', 'r'].includes(_url.rp)) S.rosterSource = _url.rp;
+      syncRosterControls();
     }
     // ⚠️ VALIDATED, NOT TRUSTED. A hand-edited `to=banana` would otherwise set
     // a sort nothing matches and render an empty view with no explanation.
@@ -10591,6 +10621,11 @@ async function init() {
       // link must not leave the filter on.
       S.rosterAge = (S.view === 'rosters' && u.ra) ? u.ra : '';
       S.rosterGrade = (S.view === 'rosters' && u.rg) ? u.rg : '';
+      // Reset before applying, like every other key here: going BACK from a
+      // searched link must not leave the search on.
+      S.rosterSearch = (S.view === 'rosters' && u.rq) ? u.rq : '';
+      S.rosterSource = (S.view === 'rosters' && ['p', 'r'].includes(u.rp)) ? u.rp : 'all';
+      syncRosterControls();
       resetTransferState();
       if (S.view === 'transfers') { applyTransferURL(u); syncTransferToggles(); }
       S.qtrMode = QTR_MODES.includes(u.q) ? u.q : 'cum';
