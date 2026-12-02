@@ -53,8 +53,13 @@ on:
         required: false
         default: ''
         type: string
+      orgs:
+        description: 'orgs — comma-separated leagues to walk, e.g. EFNL or EFNL,YJFL. Matches the season name prefix or the 8-char org code. Blank = every tracked organisation.'
+        required: false
+        default: ''
+        type: string
       fraction:
-        description: 'fraction — walk only 1/N of the cohort, oldest first. Default 1 (everyone). A throttle, not a schedule.'
+        description: 'fraction — walk only 1/N of the IN-SCOPE people, oldest first. Default 1 (everyone). A throttle, not a schedule.'
         required: false
         default: ''
         type: string
@@ -104,6 +109,8 @@ jobs:
           WALK_POOL_SIZE: ${{ github.event.inputs.pool_size }}
           WALK_GAP_MS: ${{ github.event.inputs.gap_ms }}
           WALK_FRACTION: ${{ github.event.inputs.fraction }}
+          # Blank on the schedule, so the nightly run still walks everyone.
+          WALK_ORGS: ${{ github.event.inputs.orgs }}
           # ⚠️ MINUTES HERE, MILLISECONDS IN THE SHELL. GitHub Actions
           # expressions have NO arithmetic operators — `* 60000` in a ${{ }} is
           # a syntax error the editor rejects outright. The conversion belongs
