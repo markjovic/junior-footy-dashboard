@@ -2,7 +2,7 @@
 // scripts/walk-registrations.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'walk-registrations v15 2026-11-26 dedupe-own-club';
+const VERSION = 'walk-registrations v16 2026-12-02 org-filter';
 const FILE_VERSION = 4;
 
 //
@@ -135,6 +135,27 @@ const FRACTION = Math.max(1, Number(process.env.WALK_FRACTION || 1));
 const PLAY_WINDOW_DAYS = Math.max(1, Number(process.env.WALK_PLAY_WINDOW_DAYS || 21));
 // Walk every tracked organisation whether or not it is playing.
 const WALK_ANYWAY = /^(1|true|yes)$/i.test(process.env.WALK_ANYWAY || '');
+
+// ⚠️ WALK ONE LEAGUE, NOT THE WHOLE COHORT. `fraction` was the only
+// throttle and it slices the cohort by LAST-WALKED DATE, so "just refresh
+// EFNL" was not expressible: a fraction run walks the oldest N people
+// whatever league they are in. WALK_ORGS is a comma-separated list matched
+// against a cohort season's compName PREFIX (EFNL matches "EFNL 2026") or its
+// 8-character organisation code, case-insensitively. Empty = every tracked
+// organisation, which is what the nightly schedule does.
+//
+// ⚠️ IT NARROWS THE WALK, NOT THE FILE. registrations.json.gz is merged,
+// never rewritten, so everyone outside the named leagues keeps the record
+// from their last walk and build-transfers still runs over the whole file.
+const ORGS = String(process.env.WALK_ORGS || '')
+  .split(',').map(x => x.trim()).filter(Boolean);
+const ORGS_LC = ORGS.map(x => x.toLowerCase());
+const orgWanted = (compName, org) => {
+  if (!ORGS_LC.length) return true;
+  const c = String(compName || '').toLowerCase();
+  const o = String(org || '').toLowerCase();
+  return ORGS_LC.some(w => c === w || c.startsWith(w + ' ') || o === w);
+};
 // ⚠️ EXPOSED SO THE BLOCK PATH CAN BE EXERCISED AT ALL. CloudFront recovery is
 // a flat ~80s and that is the right production value, but a guard that has
 // never fired is untested, and twenty blocks at 80s each is also 27 minutes a
@@ -273,7 +294,7 @@ function cohortSeasons(manifest) {
   }
 
   const cohort = [];
-  let playing = 0, noPlayed = 0;
+  let playing = 0, noPlayed = 0, filtered = 0;
   for (const [org, o] of byOrg) {
     if (!o.played) {
       log(`  ${org}: no season with a players file AND a dated result — nothing to walk`);
@@ -283,6 +304,11 @@ function cohortSeasons(manifest) {
     if (o.playing && !WALK_ANYWAY) {
       log(`  ${String(o.played.compName).padEnd(14)} PLAYING — ${o.playing} — NOT walked`);
       playing++;
+      continue;
+    }
+    if (!orgWanted(o.played.compName, org)) {
+      log(`  ${String(o.played.compName).padEnd(14)} not in WALK_ORGS — skipped`);
+      filtered++;
       continue;
     }
     const g = seasonGames(o.played.seasonId, today);
@@ -295,7 +321,7 @@ function cohortSeasons(manifest) {
       state: o.played.state,
     });
   }
-  return { cohort, playing, noPlayed };
+  return { cohort, playing, noPlayed, filtered };
 }
 
 // ⚠️ READ BY SEASON ID, NOT BY COMPETITION NAME. v11 called
@@ -437,10 +463,24 @@ async function main() {
   const manifestById = new Map(manifest.filter(m => m.seasonId).map(m => [m.seasonId, m]));
 
   log(`organisations — playing is a result in the last ${PLAY_WINDOW_DAYS} days or a fixture in the next ${PLAY_WINDOW_DAYS}:`);
-  const { cohort, playing, noPlayed } = cohortSeasons(manifest);
+  const { cohort, playing, noPlayed, filtered } = cohortSeasons(manifest);
   if (!cohort.length) {
-    log(`Nothing to walk: ${playing} organisation(s) are playing, ${noPlayed} have no played season stored.`);
+    log(`Nothing to walk: ${playing} organisation(s) are playing, ${noPlayed} have no ` +
+      `played season stored${filtered ? `, ${filtered} excluded by WALK_ORGS` : ''}.`);
+    // ⚠️ A TYPO MUST NOT LOOK LIKE "NOTHING TO DO". WALK_ORGS=EFNLL exits
+    // 2 in seconds exactly like a legitimate off-night, so the accepted names
+    // are printed whenever a filter was set and matched nothing.
+    if (ORGS.length) {
+      log(`WALK_ORGS was ${JSON.stringify(ORGS)} and matched no organisation. Accepted names:`);
+      for (const m of manifest) {
+        if (m && m.compName) log(`    ${m.compName}   (org ${m.org})`);
+      }
+    }
     process.exit(2);
+  }
+  if (ORGS.length) {
+    log(`WALK_ORGS ${JSON.stringify(ORGS)} — ${cohort.length} organisation(s) in scope, ` +
+      `${filtered} excluded. The file is MERGED: everyone else keeps their last walk.`);
   }
   const cohortById = new Map(cohort.map(c => [c.seasonId, c]));
 
@@ -485,10 +525,28 @@ async function main() {
   // Oldest walked first; never-walked ahead of everyone. That is the whole
   // selection rule now. A run that stops on its time budget resumes exactly
   // where it left off, because the people it walked went to the back.
-  const ordered = everyone
+  // ⚠️ THE PLAN IS NARROWED TOO, not just the cohort merge. Filtering only
+  // the cohort would still have walked all 40,000 people already in the file,
+  // because `everyone` is the file, not the cohort — the run would have taken
+  // its usual 68 minutes and the filter would have looked like it did nothing.
+  //
+  // ⚠️ MATCHED AGAINST THE COHORT'S OWN compNames, not by re-running the
+  // name test. `rec.from` holds { seasonId, compName, club, clubName } and NO
+  // `org`, so testing the org code here returned false for every person:
+  // WALK_ORGS=<8-char code> selected the organisation and then walked nobody.
+  // Found by the fixture, not by reading. The cohort has already resolved
+  // whatever the user typed to a set of seasons; membership is exact.
+  const scopeComps = new Set(cohort.map(c => c.compName));
+  const inScope = ORGS.length
+    ? everyone.filter(([, rec]) => rec && rec.from && scopeComps.has(rec.from.compName))
+    : everyone;
+  if (ORGS.length) {
+    log(`plan narrowed by WALK_ORGS: ${inScope.length} of ${everyone.length} people in the file`);
+  }
+  const ordered = inScope
     .map(([uuid, rec]) => ({ uuid, rec, at: rec.at ? (parseIso(rec.at) || 0) : -1 }))
     .sort((a, b) => a.at - b.at);
-  const plan = FRACTION > 1 ? ordered.slice(0, Math.ceil(people / FRACTION)) : ordered;
+  const plan = FRACTION > 1 ? ordered.slice(0, Math.ceil(ordered.length / FRACTION)) : ordered;
   const neverWalked = ordered.filter(x => x.at === -1).length;
   log(`never walked: ${neverWalked}; walking ${plan.length} this run`);
 
