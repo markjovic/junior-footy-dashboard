@@ -2,7 +2,7 @@
 // scripts/probe-seed-player.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'probe-seed-player v1 2026-12-06 first-timers';
+const VERSION = 'probe-seed-player v2 2026-12-06 split-the-zero-teams-verdict';
 
 //
 // Can we see a player who has NEVER PLAYED A GAME?
@@ -81,6 +81,7 @@ const Q = `query PublicProfileTeams($profileID: ID!) {
   }
 
   let answered = 0, empty = 0, failed = 0, alreadyHeld = 0, upcoming = 0;
+  let profileFound = 0, lioFound = 0, emptyWithProfile = 0, emptyNoProfile = 0;
   let first = 0;
   for (const uuid of UUIDS) {
     if (first++) await phq.sleep(PACE_MS);
@@ -104,10 +105,16 @@ const Q = `query PublicProfileTeams($profileID: ID!) {
     // "no profile AND no teams" means the id is probably from the wrong
     // namespace, NOT that the player has no registration.
     log(`   publicProfile    : ${prof ? prof.id : 'NULL — wrong namespace, or no such profile'}`);
+    if (prof) profileFound++;
     const lio = prof && prof.lastInteractedOrganisation;
+    if (lio) lioFound++;
     log(`   lastInteracted   : ${lio ? `${lio.id}  ${lio.name}` : '(none)'}`);
     log(`   teams returned   : ${teams.length}`);
-    if (!teams.length) { empty++; continue; }
+    if (!teams.length) {
+      empty++;
+      if (prof) emptyWithProfile++; else emptyNoProfile++;
+      continue;
+    }
     answered++;
 
     let any = false;
@@ -129,6 +136,9 @@ const Q = `query PublicProfileTeams($profileID: ID!) {
   log(`  answered with at least one team     : ${answered}`);
   log(`  answered with an UPCOMING season    : ${upcoming}`);
   log(`  answered with zero teams            : ${empty}`);
+  log(`    of those, profile EXISTS          : ${emptyWithProfile}  (not a namespace problem)`);
+  log(`    of those, profile was NULL        : ${emptyNoProfile}`);
+  log(`  lastInteractedOrganisation present  : ${lioFound} of ${profileFound} profile(s)`);
   log(`  call or graphql failures            : ${failed}`);
   log('');
   // ⚠️ THE VERDICT IS STATED, not left to be inferred from the counts. A probe
@@ -141,11 +151,28 @@ const Q = `query PublicProfileTeams($profileID: ID!) {
     log('           these players have not registered yet, or the registration is');
     log('           not visible this way. Check one against the PlayHQ site before');
     log('           concluding anything.');
-  } else if (empty > 0) {
-    log('  VERDICT: profiles answered with ZERO teams. If publicProfile was also');
-    log('           NULL above, the uuids are probably spectator-namespace ids —');
-    log('           see the reference, "Two identity namespaces". The seed list');
-    log('           would then need a resolution step before anything else.');
+  } else if (emptyWithProfile > 0 && emptyNoProfile === 0) {
+    // ⚠️ THE ID IS FINE AND THE FIELD IS EMPTY. v1 printed the namespace
+    // verdict here, the opposite of what the data says: a profile that
+    // resolves IS an api-namespace id. The first real run, 2026-12-06, hit
+    // exactly this and was sent to look at namespaces for nothing.
+    log('  VERDICT: the uuid(s) ARE valid API-namespace ids — publicProfile');
+    log('           resolved — but publicProfileTeams holds nothing for them.');
+    log('           That is what a player with no TEAM looks like: the club has');
+    log('           registered them and has not yet formed its sides, so there');
+    log('           is no DiscoverTeam to return. Same shape probe-signings');
+    log('           recorded for Thomas Arbuckle.');
+    if (lioFound) {
+      log('');
+      log('           ⚠️ lastInteractedOrganisation DID name a club. That is');
+      log('           the earliest signal there is, months ahead of');
+      log('           publicProfileTeams — but it carries NO SEASON, so it can');
+      log('           never be counted as a registration or a transfer.');
+    }
+  } else if (emptyNoProfile > 0) {
+    log('  VERDICT: publicProfile was NULL, so the uuid(s) are probably');
+    log('           spectator-namespace ids — see the reference, "Two identity');
+    log('           namespaces". A resolution step is needed first.');
   } else if (failed > 0) {
     // ⚠️ AN ERRORED CALL IS NOT A NAMESPACE ANSWER. Saying "wrong namespace"
     // here would send the next hour at the wrong problem: a transport error or
