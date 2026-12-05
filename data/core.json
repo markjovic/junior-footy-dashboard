@@ -20754,7 +20754,7 @@
   },
   "lastUpdated": "2026-12-05T13:12:01.216Z",
   "lastResultsFetch": "2026-12-05T13:12:01.216Z",
-  "lastStatsFetch": "2026-11-30T02:42:47.339Z",
+  "lastStatsFetch": "2026-12-05T13:12:52.620Z",
   "seasonFiles": [
     {
       "file": "data/seasons/1c5d3dfb-core.json",
@@ -20905,6 +20905,12 @@
       "seasonId": "a5cbfc24",
       "kind": "core",
       "bytes": 1144
+    },
+    {
+      "file": "data/seasons/a5cbfc24-players.json",
+      "seasonId": "a5cbfc24",
+      "kind": "players",
+      "bytes": 96
     },
     {
       "file": "data/seasons/c8e95577-core.json",
