@@ -1730,9 +1730,9 @@
       "retired": false,
       "file": "data/orgs/4c8b472e-current.json",
       "phases": {
-        "results": false,
+        "results": true,
         "players": false,
-        "matches": 0,
+        "matches": 336,
         "players_n": 0
       },
       "state": "upcoming",
@@ -20904,7 +20904,7 @@
       "file": "data/seasons/a5cbfc24-core.json",
       "seasonId": "a5cbfc24",
       "kind": "core",
-      "bytes": 1144
+      "bytes": 289212
     },
     {
       "file": "data/seasons/a5cbfc24-players.json",
@@ -20998,5 +20998,5 @@
     }
   ],
   "lastClubIndex": "2026-08-19T12:29:46.710Z",
-  "lastFixtureFetch": "2026-11-28T13:14:35.313Z"
+  "lastFixtureFetch": "2026-12-05T13:13:48.326Z"
 }
