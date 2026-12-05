@@ -63,6 +63,7 @@ const TABLE = {
   'permit-club':            { args: { team: ['PP_TEAM', ''], players: ['PP_PLAYERS', ''], pace_ms: ['PP_PACE_MS', '900'] } },
   'preseason-roster':       { args: { n: ['PROBE_N', '100'], comp: ['PROBE_COMP', ''] }, env: { NODE_OPTIONS: '--max-old-space-size=4096' } },
   'quarter-scores':         { args: { comp: ['PROBE_COMP', ''], sample: ['PROBE_SAMPLE', '80'] } },
+  'seed-player':            { args: { uuids: ['PSP_UUIDS', ''], pace_ms: ['PSP_PACE_MS', '900'] } },
   'rate':                   { args: { workers: ['PRATE_WORKERS', '1,2,4,8,16,25'], per_stage: ['PRATE_PER_STAGE', '150'] } },
   'rate-sharded':           { args: { workers: ['PRS_WORKERS', '1,2,4,8'], per: ['PRS_PER', '200'], pace_ms: ['PRS_PACE_MS', '0'] } },
   'registration-budget':    { args: { comp: ['PROBE_COMP', 'WFNL 2026'], max_calls: ['PROBE_MAX', '300'], windows: ['PROBE_WINDOWS', '2'], mode: ['PROBE_MODE', 'upcoming'] } },
