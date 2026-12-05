@@ -1731,7 +1731,9 @@
       "file": "data/orgs/4c8b472e-current.json",
       "phases": {
         "results": false,
-        "players": false
+        "players": false,
+        "matches": 0,
+        "players_n": 0
       },
       "state": "upcoming",
       "stateAt": "2026-12-01T08:40:14.103Z"
@@ -10962,7 +10964,8 @@
     "SEJ 2023": "https://res.cloudinary.com/playhq/image/upload/h_128,w_128/v1/production/afl/1cf85e52-6fbf-401d-aca2-5ce8be011026/1733971075171/logo.png?_a=BAMAMifg0",
     "SEJ 2024": "https://res.cloudinary.com/playhq/image/upload/h_128,w_128/v1/production/afl/1cf85e52-6fbf-401d-aca2-5ce8be011026/1733971075171/logo.png?_a=BAMAMifg0",
     "SEJ 2025": "https://res.cloudinary.com/playhq/image/upload/h_128,w_128/v1/production/afl/1cf85e52-6fbf-401d-aca2-5ce8be011026/1733971075171/logo.png?_a=BAMAMifg0",
-    "EFNL 2027": "https://res.cloudinary.com/playhq/image/upload/h_128,w_128/v1/production/afl/383836bb-a225-4d92-b7b8-432535f4cc7a/1702259201091/logo.jpg?_a=BAMAMifg0"
+    "EFNL 2027": "https://res.cloudinary.com/playhq/image/upload/h_128,w_128/v1/production/afl/383836bb-a225-4d92-b7b8-432535f4cc7a/1702259201091/logo.jpg?_a=BAMAMifg0",
+    "WFNL 2027": "https://res.cloudinary.com/playhq/image/upload/h_128,w_128/v1/production/afl/4c8b472e-8351-44db-9e85-be4291688ce0/1709600034186/logo.png?_a=BAMAMifg0"
   },
   "teamLogos": {
     "North Ringwood Senior Women": "https://res.cloudinary.com/playhq/image/upload/h_64,w_64/v1/production/afl/9e3ed6a9-276a-4468-aaee-c89205ebe97f/1696902146129/logo.png?_a=BAMAMifg0",
@@ -20749,8 +20752,8 @@
     "YJFL 2026|Heidelberg Girls|U11 Girls": "62025c6b",
     "YJFL 2026|Richmond Boys 1|U16": "f3dc4036"
   },
-  "lastUpdated": "2026-11-24T13:11:45.677Z",
-  "lastResultsFetch": "2026-11-24T13:11:45.677Z",
+  "lastUpdated": "2026-12-05T13:12:01.216Z",
+  "lastResultsFetch": "2026-12-05T13:12:01.216Z",
   "lastStatsFetch": "2026-11-30T02:42:47.339Z",
   "seasonFiles": [
     {
@@ -20896,6 +20899,12 @@
       "seasonId": "8c46e153",
       "kind": "players",
       "bytes": 3890373
+    },
+    {
+      "file": "data/seasons/a5cbfc24-core.json",
+      "seasonId": "a5cbfc24",
+      "kind": "core",
+      "bytes": 1144
     },
     {
       "file": "data/seasons/c8e95577-core.json",

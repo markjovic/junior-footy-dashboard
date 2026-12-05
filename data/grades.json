@@ -9169,5 +9169,41 @@
     "seasonID": "1c5d3dfb",
     "compName": "EFNL 2027",
     "compLogoUrl": "https://res.cloudinary.com/playhq/image/upload/h_128,w_128/v1/production/afl/383836bb-a225-4d92-b7b8-432535f4cc7a/1702259201091/logo.jpg?_a=BAMAMifg0"
+  },
+  {
+    "id": "45e7aafb",
+    "name": "Citywide Division 1 - Senior Men",
+    "ageName": "i18n:config.age-groups.senior",
+    "genderName": "Men",
+    "seasonID": "a5cbfc24",
+    "compName": "WFNL 2027",
+    "compLogoUrl": "https://res.cloudinary.com/playhq/image/upload/h_128,w_128/v1/production/afl/4c8b472e-8351-44db-9e85-be4291688ce0/1709600034186/logo.png?_a=BAMAMifg0"
+  },
+  {
+    "id": "c3be2fc9",
+    "name": "Citywide Division 1 - Reserves Men",
+    "ageName": "i18n:config.age-groups.senior",
+    "genderName": "Men",
+    "seasonID": "a5cbfc24",
+    "compName": "WFNL 2027",
+    "compLogoUrl": "https://res.cloudinary.com/playhq/image/upload/h_128,w_128/v1/production/afl/4c8b472e-8351-44db-9e85-be4291688ce0/1709600034186/logo.png?_a=BAMAMifg0"
+  },
+  {
+    "id": "885e16d3",
+    "name": "TIV Division 2 - Senior Men",
+    "ageName": "i18n:config.age-groups.senior",
+    "genderName": "Men",
+    "seasonID": "a5cbfc24",
+    "compName": "WFNL 2027",
+    "compLogoUrl": "https://res.cloudinary.com/playhq/image/upload/h_128,w_128/v1/production/afl/4c8b472e-8351-44db-9e85-be4291688ce0/1709600034186/logo.png?_a=BAMAMifg0"
+  },
+  {
+    "id": "f5df46be",
+    "name": "TIV Division 2 - Reserves Men",
+    "ageName": "i18n:config.age-groups.senior",
+    "genderName": "Men",
+    "seasonID": "a5cbfc24",
+    "compName": "WFNL 2027",
+    "compLogoUrl": "https://res.cloudinary.com/playhq/image/upload/h_128,w_128/v1/production/afl/4c8b472e-8351-44db-9e85-be4291688ce0/1709600034186/logo.png?_a=BAMAMifg0"
   }
 ]
