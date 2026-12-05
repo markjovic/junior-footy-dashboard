@@ -46,6 +46,7 @@ on:
           - permit-club
           - preseason-roster
           - quarter-scores
+          - seed-player
           - rate
           - rate-sharded
           - registration-budget
