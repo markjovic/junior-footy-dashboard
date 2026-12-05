@@ -99,6 +99,48 @@ function table() {
       log(`${' '.repeat(26)}  typed into that form ever reached the script)`);
     }
   }
+  // ⚠️ THE DROPDOWN AND THE TABLE DRIFT SILENTLY. `probe` is a `choice`
+  // input with a hardcoded options list, so adding a TABLE key here does NOT
+  // make it selectable — seed-player was added to the table and shipped
+  // unreachable on 2026-12-06, and the delivery note claimed the dispatcher
+  // already covered it. The reverse is worse: an option with no table entry
+  // fails only once someone picks it. Both directions are checked here,
+  // because `list` is the one place that can see both files.
+  const WF = path.join(ROOT, '.github', 'workflows', 'probe.yml');
+  log('');
+  if (!fs.existsSync(WF)) {
+    log('⚠️ .github/workflows/probe.yml is not in this checkout — the dropdown');
+    log('   could not be checked against this table.');
+  } else {
+    const text = fs.readFileSync(WF, 'utf8').split('\n');
+    const at = text.findIndex(l => /^\s*options:\s*$/.test(l));
+    const opts = [];
+    if (at >= 0) {
+      for (let i = at + 1; i < text.length; i++) {
+        const m = text[i].match(/^\s+-\s+(\S+)\s*$/);
+        if (!m) break;
+        opts.push(m[1]);
+      }
+    }
+    if (!opts.length) {
+      log('⚠️ Could not read the `probe` options out of probe.yml — the dropdown');
+      log('   was NOT checked. Do not read this as agreement.');
+    } else {
+      const keys = Object.keys(TABLE);
+      const missingFromForm = keys.filter(k => !opts.includes(k));
+      const missingFromTable = opts.filter(o => o !== 'list' && !keys.includes(o));
+      if (!missingFromForm.length && !missingFromTable.length) {
+        log(`dropdown and table agree — ${keys.length} probe(s), ${opts.length} option(s).`);
+      }
+      for (const k of missingFromForm) {
+        log(`⚠️ ${k} IS IN THIS TABLE BUT NOT IN THE DROPDOWN — it cannot be run.`);
+        log(`   Add "          - ${k}" to the options list in .github/workflows/probe.yml.`);
+      }
+      for (const o of missingFromTable) {
+        log(`⚠️ ${o} IS IN THE DROPDOWN BUT NOT IN THIS TABLE — picking it fails.`);
+      }
+    }
+  }
   log('');
   log('Defaults are shown after "="; an argument with no "=" defaults to empty.');
   log('Example:  probe = permit-club');
