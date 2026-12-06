@@ -11,17 +11,33 @@
 # ⚠️ IT DOES NOT WRITE registrations.json.gz. That file has one writer, the
 # walk. This job writes data/seed-players.json, which the walk reads.
 #
-# ⚠️ SECOND CHECKOUT. The default GITHUB_TOKEN can check out another repository
-# only if it is PUBLIC. If markjovic/stattrack is private, put a PAT with repo
-# read in a secret named STATTRACK_TOKEN; the step below uses it when it is set
-# and falls back to the default token when it is not, and SAYS WHICH, because
-# "0 uuids" and "no permission" look identical in a log otherwise.
+# ⚠️ SECOND CHECKOUT, AND IT IS NOT THE REPO THE DESIGN NAMED. Run #1 checked
+# out markjovic/stattrack successfully (so it is PUBLIC — the default token
+# was enough) and found no players/ folder at all. REPO_MANIFEST.md is
+# canonical for the PAIR, and the shards are written by nightly-crawl.js into
+# the data repo; stattrack is the front end. The default is now
+# markjovic/sports-players-stats and `repo` can override it.
+#
+# If the repo chosen is private, put a PAT with repo read in a secret named
+# STATTRACK_TOKEN; the step below uses it when set and the default token when
+# not, and SAYS WHICH, because "0 uuids" and "no permission" look identical in
+# a log otherwise.
 
 name: Find cross-sport registrations
 
 on:
   workflow_dispatch:
     inputs:
+      repo:
+        description: 'repo — which repository holds the player shards. Default markjovic/sports-players-stats; markjovic/stattrack is the front end and has no players/ folder (proven by run #1).'
+        required: false
+        default: 'markjovic/sports-players-stats'
+        type: string
+      index_dir:
+        description: 'index_dir — shard folder inside that checkout. Default players/indexes. The run prints candidates if it is wrong.'
+        required: false
+        default: ''
+        type: string
       limit:
         description: 'limit — max profiles to probe this run. Default 4000 (about 7 min). 0 = every candidate.'
         required: false
@@ -76,19 +92,46 @@ jobs:
             echo "step fails with 'Repository not found', that is why."
           fi
 
-      - name: Checkout stattrack
+      # ⚠️ NEVER CLONE THIS REPO WHOLE — it is ~8 MINUTES. It holds a player
+      # file per person plus games/bv, and this job reads ONE folder of index
+      # shards. `filter: blob:none` fetches trees without file contents and
+      # `sparse-checkout` then materialises only the cone asked for, so the
+      # bytes pulled are the shards and the root files, not the repository.
+      #
+      # ⚠️ COST OF GETTING THE CONE WRONG: the folder is simply absent, which
+      # looks EXACTLY like the wrong-repo failure of run #1. CS_SPARSE tells
+      # the script the checkout was partial so it says "not fetched" rather
+      # than "not in the repo" — opposite diagnoses, opposite next moves.
+      - name: Checkout the player shards only
         uses: actions/checkout@v4
         with:
-          repository: markjovic/stattrack
+          repository: ${{ github.event.inputs.repo || 'markjovic/sports-players-stats' }}
           path: stattrack
-          # Only players/indexes is read, but a sparse checkout of a repo whose
-          # layout this job does not control is a silent-zero risk; take it all.
           token: ${{ secrets.STATTRACK_TOKEN || github.token }}
+          filter: blob:none
+          sparse-checkout: ${{ github.event.inputs.index_dir || 'players/indexes' }}
+          sparse-checkout-cone-mode: true
+
+      - name: What the sparse checkout actually produced
+        run: |
+          echo "du of the checkout:"
+          du -sh stattrack 2>/dev/null || true
+          echo "top level:"
+          ls -a stattrack | head -20
+          target="${{ github.event.inputs.index_dir || 'players/indexes' }}"
+          if [ -d "stattrack/$target" ]; then
+            echo "$target: $(find "stattrack/$target" -name '*.json' | wc -l) json file(s)"
+          else
+            echo "::warning::stattrack/$target is NOT present after a sparse checkout."
+            echo "Either the cone is wrong or the folder does not exist in this repo."
+          fi
 
       - name: Find
         id: find
         env:
           CS_STATTRACK: stattrack
+          CS_INDEX_DIR: ${{ github.event.inputs.index_dir }}
+          CS_SPARSE: 'true'
           CS_LIMIT: ${{ github.event.inputs.limit }}
           CS_RECHECK_DAYS: ${{ github.event.inputs.recheck_days }}
           CS_DRY: ${{ github.event.inputs.dry }}
