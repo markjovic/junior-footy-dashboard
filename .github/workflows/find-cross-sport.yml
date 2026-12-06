@@ -1,0 +1,126 @@
+# .github/workflows/find-cross-sport.yml
+#
+# Finds football registrations for children football has never seen, using the
+# basketball repo's uuids. docs/cross_sport_candidates_design.md
+#
+# ⚠️ IT HOLDS THE DATA-WRITE GROUP. It writes no core.json and no season file,
+# but the WAF call budget is shared across every PlayHQ run on this account —
+# a few thousand profile calls beside the nightly walk hands both of them
+# blocks. A dispatch arriving while the walk holds the group QUEUES.
+#
+# ⚠️ IT DOES NOT WRITE registrations.json.gz. That file has one writer, the
+# walk. This job writes data/seed-players.json, which the walk reads.
+#
+# ⚠️ SECOND CHECKOUT. The default GITHUB_TOKEN can check out another repository
+# only if it is PUBLIC. If markjovic/stattrack is private, put a PAT with repo
+# read in a secret named STATTRACK_TOKEN; the step below uses it when it is set
+# and falls back to the default token when it is not, and SAYS WHICH, because
+# "0 uuids" and "no permission" look identical in a log otherwise.
+
+name: Find cross-sport registrations
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'limit — max profiles to probe this run. Default 4000 (about 7 min). 0 = every candidate.'
+        required: false
+        default: ''
+        type: string
+      recheck_days:
+        description: 'recheck_days — days before a player who answered nothing is asked again. Default 30.'
+        required: false
+        default: ''
+        type: string
+      dry:
+        description: 'dry — probe and report, write nothing.'
+        required: false
+        default: 'false'
+        type: choice
+        options: ['false', 'true']
+  schedule:
+    # 20:50 UTC = 07:50 AEST, after the 05:30 walk has finished and released
+    # the group. Sunday only: the candidate pool changes slowly and this is a
+    # registration-window job, not a nightly one.
+    - cron: '50 20 * * 0'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: playhq-data-write
+  cancel-in-progress: false
+
+jobs:
+  find:
+    name: Probe basketball uuids for football registrations
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout this repo
+        uses: actions/checkout@v4
+        with:
+          # ⚠️ WITHOUT THIS THE COMMIT LANDS ON A DETACHED HEAD and the push
+          # fails after the work is done. Three outages came from here.
+          ref: ${{ github.ref_name }}
+
+      - name: Say which token will be used for stattrack
+        env:
+          HAVE_PAT: ${{ secrets.STATTRACK_TOKEN != '' }}
+        run: |
+          if [ "$HAVE_PAT" = "true" ]; then
+            echo "STATTRACK_TOKEN is set — using it for the stattrack checkout."
+          else
+            echo "::warning::STATTRACK_TOKEN is NOT set — falling back to GITHUB_TOKEN."
+            echo "That works only if markjovic/stattrack is PUBLIC. If the next"
+            echo "step fails with 'Repository not found', that is why."
+          fi
+
+      - name: Checkout stattrack
+        uses: actions/checkout@v4
+        with:
+          repository: markjovic/stattrack
+          path: stattrack
+          # Only players/indexes is read, but a sparse checkout of a repo whose
+          # layout this job does not control is a silent-zero risk; take it all.
+          token: ${{ secrets.STATTRACK_TOKEN || github.token }}
+
+      - name: Find
+        id: find
+        env:
+          CS_STATTRACK: stattrack
+          CS_LIMIT: ${{ github.event.inputs.limit }}
+          CS_RECHECK_DAYS: ${{ github.event.inputs.recheck_days }}
+          CS_DRY: ${{ github.event.inputs.dry }}
+        run: |
+          set +e
+          node --version
+          node scripts/find-cross-sport.js
+          code=$?
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          # 0 = new seeds written. 2 = nothing to do or nothing new. 1 = fatal.
+          if [ "$code" = "1" ]; then
+            echo "Script exited 1 (fatal) — nothing will be committed."
+            exit 1
+          fi
+          exit 0
+
+      # ⚠️ ONLY ON 0. Unlike the walk, exit 2 here means genuinely nothing
+      # changed — no new seed and, on the early exits, not even a stamp. A
+      # commit then would push an identical tree and rebuild Pages for nothing.
+      - name: Commit
+        if: steps.find.outputs.code == '0'
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A data/seed-players.json data/cross-sport-checked.json.gz
+          # Nothing may be left unstaged before the rebase, or the push dies
+          # after the work is done — the lesson from walk run #81.
+          if ! git diff --quiet; then
+            echo "Unstaged changes remain after staging — adding them:"
+            git diff --name-only | sed 's/^/    /'
+            git add -A
+          fi
+          git diff --staged --quiet || git commit -m "cross-sport candidates: $(date +'%A %-d %B %Y') (run #${{ github.run_number }})"
+          git pull --rebase -X theirs
+          git push
