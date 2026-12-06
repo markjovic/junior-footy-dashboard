@@ -48,8 +48,14 @@ on:
         required: false
         default: ''
         type: string
+      seed_untracked:
+        description: 'seed_untracked — also seed hits at clubs outside the five tracked competitions. Default false: run #3 found 10 of 15 hits were SMJFL/NFNL/EDFL clubs this dashboard does not hold.'
+        required: false
+        default: 'false'
+        type: choice
+        options: ['false', 'true']
       dry:
-        description: 'dry — probe and report, write nothing.'
+        description: 'dry — probe and report, write nothing. Exits 2, so nothing is committed.'
         required: false
         default: 'false'
         type: choice
@@ -135,6 +141,7 @@ jobs:
           CS_LIMIT: ${{ github.event.inputs.limit }}
           CS_RECHECK_DAYS: ${{ github.event.inputs.recheck_days }}
           CS_DRY: ${{ github.event.inputs.dry }}
+          CS_SEED_UNTRACKED: ${{ github.event.inputs.seed_untracked }}
         run: |
           set +e
           node --version
@@ -151,12 +158,19 @@ jobs:
       # ⚠️ ONLY ON 0. Unlike the walk, exit 2 here means genuinely nothing
       # changed — no new seed and, on the early exits, not even a stamp. A
       # commit then would push an identical tree and rebuild Pages for nothing.
+      # ⚠️ BELT AND BRACES AFTER RUN #3. The dry run exited 0, this step fired,
+      # and `git add` on a file the dry run had deliberately not written killed
+      # the job with exit 128 AFTER a clean 300-call probe. The script now
+      # exits 2 on dry; the `dry != true` test below is the second lock, and
+      # the add no longer dies on a path that is not there.
       - name: Commit
-        if: steps.find.outputs.code == '0'
+        if: steps.find.outputs.code == '0' && github.event.inputs.dry != 'true'
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A data/seed-players.json data/cross-sport-checked.json.gz
+          for f in data/seed-players.json data/cross-sport-checked.json.gz; do
+            if [ -e "$f" ]; then git add -A "$f"; else echo "::warning::$f was not written"; fi
+          done
           # Nothing may be left unstaged before the rebase, or the push dies
           # after the work is done — the lesson from walk run #81.
           if ! git diff --quiet; then
