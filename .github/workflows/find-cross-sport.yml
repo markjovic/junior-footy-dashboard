@@ -55,8 +55,23 @@ on:
         required: false
         default: ''
         type: string
+      pool_size:
+        description: 'pool_size — independent sessions. Default 8 (≈593 calls/min). 16 is tested and sanctioned for a deliberate backfill (≈1190/min); do not go higher.'
+        required: false
+        default: ''
+        type: string
+      gap_ms:
+        description: 'gap_ms — minimum gap between calls ON ONE SESSION. Default 800. Anything at or below 450 has blocked.'
+        required: false
+        default: ''
+        type: string
+      time_budget_min:
+        description: 'time_budget_min — wall clock before it stops and commits what it has. Default 300. GitHub hard-stops the job at 360 whatever this says.'
+        required: false
+        default: ''
+        type: string
       limit:
-        description: 'limit — max profiles to probe this run. Default 4000 (about 7 min). 0 = every candidate.'
+        description: 'limit — cap on profiles probed. Default 0 = every due candidate, with time_budget_min as the real governor.'
         required: false
         default: ''
         type: string
@@ -94,7 +109,12 @@ jobs:
   find:
     name: Probe basketball uuids for football registrations
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # ⚠️ 350, AND 360 IS GITHUB'S HARD CEILING — not a target, and not
+    # raisable. The SCRIPT stops itself at CS_TIME_BUDGET_MIN (default 300)
+    # and writes what it has; this only stops a hung run sitting there. If the
+    # job is killed at 350 instead, everything collected is lost, which is the
+    # whole reason the script has a budget of its own.
+    timeout-minutes: 350
     steps:
       - name: Checkout this repo
         uses: actions/checkout@v4
@@ -156,6 +176,9 @@ jobs:
           CS_INDEX_DIR: ${{ github.event.inputs.index_dir }}
           CS_SPARSE: 'true'
           CS_LIMIT: ${{ github.event.inputs.limit }}
+          CS_POOL_SIZE: ${{ github.event.inputs.pool_size }}
+          CS_GAP_MS: ${{ github.event.inputs.gap_ms }}
+          CS_TIME_BUDGET_MIN: ${{ github.event.inputs.time_budget_min }}
           CS_RECHECK_DAYS: ${{ github.event.inputs.recheck_days }}
           CS_DRY: ${{ github.event.inputs.dry }}
           CS_SEED_UNTRACKED: ${{ github.event.inputs.seed_untracked }}
