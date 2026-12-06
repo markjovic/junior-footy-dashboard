@@ -2,7 +2,7 @@
 // scripts/walk-registrations.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'walk-registrations v16 2026-12-02 org-filter';
+const VERSION = 'walk-registrations v17 2026-12-06 seed-players';
 const FILE_VERSION = 4;
 
 //
@@ -147,6 +147,30 @@ const WALK_ANYWAY = /^(1|true|yes)$/i.test(process.env.WALK_ANYWAY || '');
 // ⚠️ IT NARROWS THE WALK, NOT THE FILE. registrations.json.gz is merged,
 // never rewritten, so everyone outside the named leagues keeps the record
 // from their last walk and build-transfers still runs over the whole file.
+// ⚠️ SEEDED PLAYERS — people football has no match record for, so the cohort
+// cannot reach them at all. data/seed_players_design.md. The list is written by
+// find-cross-sport.js (basketball uuids that answered with a football club) and
+// by hand.
+//
+// ⚠️ from.club IS LEFT NULL ON PURPOSE AND IS LOAD-BEARING. build-transfers
+// adds a tracked registration to the ROSTER unconditionally and only treats it
+// as a transfer when `from.club` is set, so a null here is what makes a
+// first-timer a roster row and not a phantom departure. Filling it in would
+// invent a club they never left.
+const SEED_PATH = path.join(ROOT, 'data', 'seed-players.json');
+function readSeeds() {
+  if (!fs.existsSync(SEED_PATH)) return [];
+  let j;
+  try { j = JSON.parse(fs.readFileSync(SEED_PATH, 'utf8')); }
+  catch (e) { console.error(`  ⚠️ ${path.basename(SEED_PATH)}: ${e.message} — ignored`); return []; }
+  const out = [];
+  for (const s of (j.players || [])) {
+    if (s && s.uuid) out.push(s);
+  }
+  return out;
+}
+
+
 const ORGS = String(process.env.WALK_ORGS || '')
   .split(',').map(x => x.trim()).filter(Boolean);
 const ORGS_LC = ORGS.map(x => x.toLowerCase());
@@ -464,7 +488,8 @@ async function main() {
 
   log(`organisations — playing is a result in the last ${PLAY_WINDOW_DAYS} days or a fixture in the next ${PLAY_WINDOW_DAYS}:`);
   const { cohort, playing, noPlayed, filtered } = cohortSeasons(manifest);
-  if (!cohort.length) {
+  const seedsEarly = readSeeds();
+  if (!cohort.length && !seedsEarly.length) {
     log(`Nothing to walk: ${playing} organisation(s) are playing, ${noPlayed} have no ` +
       `played season stored${filtered ? `, ${filtered} excluded by WALK_ORGS` : ''}.`);
     // ⚠️ A TYPO MUST NOT LOOK LIKE "NOTHING TO DO". WALK_ORGS=EFNLL exits
@@ -477,6 +502,13 @@ async function main() {
       }
     }
     process.exit(2);
+  }
+  if (!cohort.length) {
+    // ⚠️ "NO ORGANISATION IS DUE A SWEEP" SAYS NOTHING ABOUT A LIST OF NAMED
+    // INDIVIDUALS. Exiting here would make the seed list dead for the whole
+    // season the cohort is playing — which is precisely the window in which a
+    // first-timer's registration appears.
+    log(`No organisation is due a sweep, but ${seedsEarly.length} seed(s) are — continuing for those alone.`);
   }
   if (ORGS.length) {
     log(`WALK_ORGS ${JSON.stringify(ORGS)} — ${cohort.length} organisation(s) in scope, ` +
@@ -512,13 +544,36 @@ async function main() {
     }
   }
 
+  // ── Seeds ───────────────────────────────────────────────────────
+  const seeds = readSeeds();
+  let seedAdded = 0, seedHeld = 0;
+  for (const s of seeds) {
+    if (reg.players[s.uuid]) { seedHeld++; continue; }
+    reg.players[s.uuid] = {
+      name: s.name || null, at: null,
+      from: { seasonId: null, compName: null, club: null, clubName: null },
+      tracked: [], other: [], seed: true,
+    };
+    seedAdded++;
+  }
+  if (seeds.length) {
+    log(`seeds: ${seeds.length} in the file, ${seedAdded} added, ${seedHeld} already held`);
+  }
+
   // ⚠️ ONLY PEOPLE IN THIS RUN'S COHORT ARE WALKED. A player whose competition
   // is still in season stays in the file untouched, with their previous answer
   // and their previous `at`. Walking them would record nothing (see the header)
   // and would spend a call doing it.
-  const inCohort = (rec) => rec.from && cohortById.has(rec.from.seasonId);
+  // ⚠️ A SEED IS IN NO COHORT BY DEFINITION — that is what makes it a seed.
+  // Without `rec.seed` here the merge above adds them to the file and this
+  // line immediately filters them back out, so the run reports "N seeds added"
+  // and then walks none of them. Measured on a fixture 2026-12-06: 3 added,
+  // "walking 0 this run".
+  const inCohort = (rec) => rec.seed || (rec.from && cohortById.has(rec.from.seasonId));
   const everyone = Object.entries(reg.players).filter(([, rec]) => inCohort(rec));
   const people = everyone.length;
+
+
   log(`cohort: ${people} people (${added} new to the file; ${Object.keys(reg.players).length - people} in the file but in season)`);
 
   // ── Order ───────────────────────────────────────────────────────────────────
@@ -537,8 +592,13 @@ async function main() {
   // Found by the fixture, not by reading. The cohort has already resolved
   // whatever the user typed to a set of seasons; membership is exact.
   const scopeComps = new Set(cohort.map(c => c.compName));
+  // ⚠️ A SEED HAS NO from.compName, so this filter excludes every one of
+  // them the moment an org filter is set — the exact trap the design called
+  // out. Seeds are added back below: they are named individuals, not members
+  // of a league, so a league filter has nothing to say about them.
   const inScope = ORGS.length
-    ? everyone.filter(([, rec]) => rec && rec.from && scopeComps.has(rec.from.compName))
+    ? everyone.filter(([, rec]) => rec && (rec.seed ||
+        (rec.from && scopeComps.has(rec.from.compName))))
     : everyone;
   if (ORGS.length) {
     log(`plan narrowed by WALK_ORGS: ${inScope.length} of ${everyone.length} people in the file`);

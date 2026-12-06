@@ -1,0 +1,331 @@
+#!/usr/bin/env node
+// scripts/find-cross-sport.js
+
+// ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
+const VERSION = 'find-cross-sport v1 2026-12-06 stattrack-candidates';
+
+//
+// Finds football registrations for children football has never seen, using the
+// basketball repo's population as the source of uuids.
+// docs/cross_sport_candidates_design.md
+//
+// THE PREMISE, STATED BY MARK AND NOT IN DOUBT: a PlayHQ person has ONE
+// api-namespace profile id, shared across sports. A child in markjovic/stattrack
+// who also plays football is the SAME uuid here.
+//
+// WHY IT FINDS WHAT THE WALK CANNOT. The walk's cohort comes from
+// <seasonId>-players.json, which is written from MATCH RECORDS. A child who has
+// never played a football game is in no players file, so the walk has no uuid
+// for them and never asks. Basketball has the uuid.
+//
+// ⚠️ TWO MEASURED FACTS THIS RESTS ON, both already in the reference:
+//
+//   1. `lastInteractedOrganisation` IS TENANT-SCOPED. Asking as `afl` returns
+//      FOOTBALL organisations only — a basketball club cannot come back
+//      (probe-signings.js v3). So anything that answers here is football.
+//
+//   2. ZERO TEAMS DATES THE REGISTRATION. lastOrg is the club most recently
+//      REGISTERED with. A registration for a season already played would have
+//      a DiscoverTeam by now; the next season does not exist yet. So a profile
+//      with NO teams and a lastOrg is registered for the season currently open.
+//      docs/seed_players_design.md §3.4.
+//
+// WHAT IT WRITES
+//   data/seed-players.json          the hits, in the shape walk v17 reads
+//   data/cross-sport-checked.json.gz  uuid -> { at, outcome }, so a miss is not
+//                                     re-asked every night
+//
+// ⚠️ IT DOES NOT TOUCH registrations.json.gz. That file has ONE writer, the
+// walk, and store.save-style whole-file writes from two jobs silently revert
+// each other. The seed file is the handover.
+//
+// Env:
+//   CS_STATTRACK   path to the stattrack checkout      (default ../stattrack)
+//   CS_LIMIT       max profiles to probe this run      (default 4000, 0 = all)
+//   CS_RECHECK_DAYS  days before a miss is re-asked    (default 30)
+//   CS_POOL_SIZE / CS_GAP_MS / CS_MAX_CALLS            pool, as the walk
+//   CS_DRY         'true' writes nothing
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+const phq = require('./lib/playhq');
+const store = require('./lib/store');
+
+const ROOT = path.resolve(__dirname, '..');
+const STATTRACK = path.resolve(ROOT, process.env.CS_STATTRACK || '../stattrack');
+const SEED_PATH = path.join(ROOT, 'data', 'seed-players.json');
+const CHECKED_PATH = path.join(ROOT, 'data', 'cross-sport-checked.json.gz');
+const REG_PATH = path.join(ROOT, 'data', 'registrations.json.gz');
+
+const LIMIT = Math.max(0, Number(process.env.CS_LIMIT || 4000));
+const RECHECK_DAYS = Math.max(1, Number(process.env.CS_RECHECK_DAYS || 30));
+const POOL_SIZE = Math.max(1, Number(process.env.CS_POOL_SIZE || 8));
+const GAP_MS = Math.max(1, Number(process.env.CS_GAP_MS || 800));
+const MAX_CALLS = Math.max(1, Number(process.env.CS_MAX_CALLS || 300));
+const DRY = /^(1|true|yes)$/i.test(process.env.CS_DRY || '');
+
+const log = (...a) => console.log(...a);
+const die = (m, c = 1) => { console.error(`FATAL: ${m}`); process.exit(c); };
+const NOW = new Date().toISOString();
+const TODAY = NOW.slice(0, 10);
+const addDays = (iso, n) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+  if (!m) return '';
+  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + n)).toISOString().slice(0, 10);
+};
+
+const Q = `query PublicProfileTeams($profileID: ID!) {
+  publicProfileTeams(profileID: $profileID) {
+    ... on DiscoverTeam {
+      id
+      name
+      season { id name startDate endDate status { value } competition { id name } }
+      organisation { id name }
+    }
+  }
+  publicProfile(profileID: $profileID) {
+    id
+    lastInteractedOrganisation { id name }
+  }
+}`;
+
+// ── stattrack's uuids ───────────────────────────────────────────────────────
+// ⚠️ THE INDEX SHAPE IS NOT ASSUMED. build-search-index.js says "source uuid
+// always comes from players/indexes/{shard}.json keys", but this script cannot
+// see that repo while it is being written, so both shapes are accepted and the
+// one actually found is LOGGED. A silent zero here would look exactly like
+// "basketball and football share no ids", which is the conclusion this whole
+// exercise exists to test — the most expensive possible thing to get wrong.
+function readStattrackUuids() {
+  const dir = path.join(STATTRACK, 'players', 'indexes');
+  if (!fs.existsSync(dir)) {
+    die(`${dir} does not exist. Is the stattrack checkout at ${STATTRACK}? ` +
+      `Set CS_STATTRACK, or check the workflow's second actions/checkout step.`);
+  }
+  const files = fs.readdirSync(dir).filter(f => f.endsWith('.json'));
+  if (!files.length) die(`${dir} holds no .json shard`);
+  const uuids = new Set();
+  let fromKeys = 0, fromArray = 0, unreadable = 0;
+  for (const f of files) {
+    let j;
+    try { j = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); }
+    catch (e) { unreadable++; console.error(`  ⚠️ ${f}: ${e.message}`); continue; }
+    if (Array.isArray(j)) {
+      for (const x of j) {
+        const u = typeof x === 'string' ? x : (x && (x.uuid || x.id));
+        if (u) { uuids.add(String(u)); fromArray++; }
+      }
+    } else if (j && typeof j === 'object') {
+      for (const k of Object.keys(j)) { uuids.add(k); fromKeys++; }
+    }
+  }
+  log(`stattrack: ${files.length} shard(s), ${uuids.size} distinct uuid(s) ` +
+    `(${fromKeys} from object keys, ${fromArray} from arrays, ${unreadable} unreadable)`);
+  if (!uuids.size) {
+    die('read zero uuids out of the stattrack index. NOT a finding about shared ' +
+      'ids — the shard shape is not one this script recognises. Print one shard ' +
+      'and fix readStattrackUuids() before drawing any conclusion.');
+  }
+  return uuids;
+}
+
+// ── who football already knows ──────────────────────────────────────────────
+// Both halves, because they answer different questions: the walk file is who we
+// have ASKED about, the players files are who has PLAYED. A uuid in either is
+// not a candidate.
+function readKnown() {
+  const known = new Set();
+  let fromWalk = 0, fromPlayers = 0;
+  if (fs.existsSync(REG_PATH)) {
+    try {
+      const reg = JSON.parse(zlib.gunzipSync(fs.readFileSync(REG_PATH)).toString('utf8'));
+      for (const u of Object.keys(reg.players || {})) { known.add(u); fromWalk++; }
+    } catch (e) { console.error(`  ⚠️ ${path.basename(REG_PATH)}: ${e.message}`); }
+  } else {
+    log(`  ⚠️ ${path.basename(REG_PATH)} is missing — "already known" counts only played players`);
+  }
+  const dir = store.SEASONS_DIR;
+  if (fs.existsSync(dir)) {
+    for (const f of fs.readdirSync(dir).filter(x => x.endsWith('-players.json'))) {
+      try {
+        const j = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+        for (const p of (j.players || [])) if (p && p.uuid) { known.add(p.uuid); fromPlayers++; }
+      } catch (e) { console.error(`  ⚠️ ${f}: ${e.message}`); }
+    }
+  }
+  log(`football already knows ${known.size} uuid(s) (${fromWalk} walked, ${fromPlayers} player rows)`);
+  return known;
+}
+
+function readChecked() {
+  if (!fs.existsSync(CHECKED_PATH)) return {};
+  try { return JSON.parse(zlib.gunzipSync(fs.readFileSync(CHECKED_PATH)).toString('utf8')).checked || {}; }
+  catch (e) { console.error(`  ⚠️ ${path.basename(CHECKED_PATH)}: ${e.message} — starting fresh`); return {}; }
+}
+
+function readSeeds() {
+  if (!fs.existsSync(SEED_PATH)) return [];
+  try { return JSON.parse(fs.readFileSync(SEED_PATH, 'utf8')).players || []; }
+  catch (e) { console.error(`  ⚠️ ${path.basename(SEED_PATH)}: ${e.message} — starting fresh`); return []; }
+}
+
+(async () => {
+  log(`=== ${VERSION} (playhq ${phq.LIB_VERSION}, store ${store.STORE_VERSION}) ===`);
+  log(`stattrack: ${STATTRACK}   limit ${LIMIT || 'none'}   recheck after ${RECHECK_DAYS}d` +
+    (DRY ? '   DRY RUN — nothing written' : ''));
+
+  const core = JSON.parse(fs.readFileSync(store.CORE_PATH, 'utf8'));
+  const clubs = core.clubs || {};
+  const clubName = (id) => (clubs[id] && (clubs[id].name || clubs[id])) || null;
+
+  const all = readStattrackUuids();
+  const known = readKnown();
+
+  // ⚠️ THE INTERSECTION IS THE PREMISE, MEASURED. If almost none of
+  // basketball's population is known to football, the ids are not shared and
+  // every probe below is wasted. It is printed before a single call is made.
+  let overlap = 0;
+  for (const u of all) if (known.has(u)) overlap++;
+  const pct = all.size ? Math.round((overlap / all.size) * 1000) / 10 : 0;
+  log('');
+  log('── the premise ──');
+  log(`  basketball uuids            : ${all.size}`);
+  log(`  already known to football   : ${overlap}  (${pct}%)`);
+  log(`  remainder (candidates)      : ${all.size - overlap}`);
+  if (!overlap) {
+    log('  ⚠️ ZERO OVERLAP. Either the two repos are not keyed on the same');
+    log('     person-id, or the stattrack ids read here are unfolded spectator');
+    log('     ids. Probing the remainder would be 100% waste. Stopping.');
+    process.exit(2);
+  }
+
+  const checked = readChecked();
+  const cutoff = addDays(TODAY, -RECHECK_DAYS);
+  const candidates = [];
+  let skippedRecent = 0;
+  for (const u of all) {
+    if (known.has(u)) continue;
+    const c = checked[u];
+    // A HIT is never re-probed here — the walk owns them once they are seeded.
+    if (c && c.outcome === 'registered') continue;
+    if (c && c.at && c.at.slice(0, 10) > cutoff) { skippedRecent++; continue; }
+    candidates.push(u);
+  }
+  // Oldest first, never-checked first, so a capped run makes progress rather
+  // than re-asking the same head of the list every night.
+  candidates.sort((a, b) =>
+    String((checked[a] || {}).at || '').localeCompare(String((checked[b] || {}).at || '')));
+  const plan = LIMIT ? candidates.slice(0, LIMIT) : candidates;
+  log(`  checked within ${RECHECK_DAYS}d, skipped : ${skippedRecent}`);
+  log(`  probing this run            : ${plan.length} of ${candidates.length} due`);
+  if (!plan.length) { log('Nothing to probe.'); process.exit(2); }
+
+  const pool = phq.createPool({
+    size: POOL_SIZE, gapMs: GAP_MS, maxCalls: MAX_CALLS, maxAgeMs: 15 * 60 * 1000,
+  });
+  log(`  pool caps per session: ${pool.describe().caps.join(', ')}`);
+
+  const hits = [];
+  let noProfile = 0, noFootball = 0, hasTeams = 0, errored = 0, registered = 0;
+  const byClub = new Map();
+  const errorSamples = [];
+
+  const result = await pool.each(plan, async (uuid, call) => {
+    const json = await call(Q, { profileID: uuid }, 'PublicProfileTeams');
+    const at = NOW;
+    if (json.errors && json.errors.length) {
+      const msg = String(json.errors[0].message || '');
+      if (/NOT_FOUND|failed to find profile/i.test(msg)) {
+        noProfile++; checked[uuid] = { at, outcome: 'no-profile' }; return;
+      }
+      errored++;
+      if (errorSamples.length < 5) errorSamples.push(`${uuid}: ${msg.slice(0, 140)}`);
+      return;   // not stamped: an errored call has answered nothing
+    }
+    const prof = json?.data?.publicProfile || null;
+    const teams = json?.data?.publicProfileTeams || [];
+    if (!prof) { noProfile++; checked[uuid] = { at, outcome: 'no-profile' }; return; }
+
+    // ⚠️ TEAMS MEANS THEY ARE NOT A FIRST-TIMER, and the dating rule does NOT
+    // apply to them — their lastOrg may name a club from years ago. They are
+    // counted and stamped, never seeded.
+    if (teams.length) {
+      hasTeams++;
+      checked[uuid] = { at, outcome: 'has-teams', teams: teams.length };
+      return;
+    }
+    const lio = prof.lastInteractedOrganisation || null;
+    if (!lio || !lio.id) { noFootball++; checked[uuid] = { at, outcome: 'none' }; return; }
+
+    // Zero teams + a football organisation = a registration for the season
+    // currently open. seed_players_design.md §3.4.
+    registered++;
+    const nm = clubName(lio.id) || lio.name || lio.id;
+    byClub.set(nm, (byClub.get(nm) || 0) + 1);
+    checked[uuid] = { at, outcome: 'registered', club: lio.id };
+    hits.push({ uuid, club: lio.id, clubName: nm, known: !!clubName(lio.id) });
+  });
+
+  log('');
+  log('── results ──');
+  log(`  probed                      : ${plan.length}`);
+  log(`  REGISTERED (0 teams + club) : ${registered}   <- the find`);
+  log(`  already has football teams  : ${hasTeams}   (not first-timers; the walk should have them)`);
+  log(`  football profile, no club   : ${noFootball}`);
+  log(`  no profile on the afl tenant: ${noProfile}`);
+  log(`  errored (not stamped)       : ${errored}`);
+  log(`  pool: ${result.calls} call(s), ${result.rotations} rotation(s), ` +
+    `${result.blockCount} block(s), ${result.requeued} requeued, gap now ${result.gapMs}ms`);
+  // \u26a0\ufe0f A REQUEUE PENDING IS NOT A MISS. Those uuids were never asked, so
+  // they must NOT be stamped as checked \u2014 they simply come first next run.
+  if (result.requeuePending) {
+    log(`  \u26a0\ufe0f ${result.requeuePending} never reached the API and are unstamped.`);
+  }
+  for (const s of errorSamples) log(`    ${s}`);
+
+  if (registered) {
+    log('');
+    log('  by club:');
+    for (const [c, n] of [...byClub.entries()].sort((a, b) => b[1] - a[1])) {
+      log(`    ${String(n).padStart(5)}  ${c}`);
+    }
+    const unknownOrg = hits.filter(h => !h.known).length;
+    if (unknownOrg) {
+      log(`  ⚠️ ${unknownOrg} hit(s) name a football organisation that is NOT in`);
+      log('     core.json. Real, but outside the five tracked competitions —');
+      log('     feed the ids to probe org-profile before reading anything into them.');
+    }
+  }
+
+  // ── write ────────────────────────────────────────────────────────────────
+  if (DRY) { log(''); log('DRY RUN — seed-players.json and the checked file are unchanged.'); process.exit(0); }
+
+  const seeds = readSeeds();
+  const have = new Set(seeds.map(s => s.uuid));
+  let added = 0;
+  for (const h of hits) {
+    if (have.has(h.uuid)) continue;
+    seeds.push({ uuid: h.uuid, club: h.club, clubName: h.clubName,
+      note: 'found via stattrack — 0 teams, lastInteractedOrganisation',
+      added: TODAY });
+    added++;
+  }
+  fs.mkdirSync(path.dirname(SEED_PATH), { recursive: true });
+  fs.writeFileSync(SEED_PATH, JSON.stringify({
+    version: 1,
+    note: 'Players with no football match record. See docs/seed_players_design.md. ' +
+      'Walked by walk-registrations.js; from.club is left null deliberately.',
+    players: seeds.sort((a, b) => a.uuid.localeCompare(b.uuid)),
+  }, null, 2) + '\n');
+  fs.writeFileSync(CHECKED_PATH, zlib.gzipSync(
+    Buffer.from(JSON.stringify({ version: 1, updatedAt: NOW, checked }), 'utf8'), { level: 9 }));
+  log('');
+  log(`Wrote data/seed-players.json — ${added} new, ${seeds.length} total`);
+  log(`Wrote data/cross-sport-checked.json.gz — ${Object.keys(checked).length} uuid(s) stamped`);
+  // ⚠️ EXIT 2 MEANS "NOTHING CHANGED", so the workflow can skip the commit
+  // rather than pushing an identical file and triggering a Pages rebuild.
+  process.exit(added ? 0 : 2);
+})().catch(e => die(e && e.stack || String(e)));
