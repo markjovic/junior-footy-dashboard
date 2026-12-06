@@ -2,7 +2,7 @@
 // scripts/find-cross-sport.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'find-cross-sport v8 2026-12-06 ranked-plan';
+const VERSION = 'find-cross-sport v9 2026-12-07 budget-governs';
 
 //
 // Finds football registrations for children football has never seen, using the
@@ -69,17 +69,24 @@ const SEED_PATH = path.join(ROOT, 'data', 'seed-players.json');
 const CHECKED_PATH = path.join(ROOT, 'data', 'cross-sport-checked.json.gz');
 const REG_PATH = path.join(ROOT, 'data', 'registrations.json.gz');
 
-// ⚠️ A NIGHT'S WORTH, NOT AN ARBITRARY NUMBER. The walk does 40,382 people
-// in 68 minutes on the same pool at the same pace. 4000 was picked out of the
-// air and made the 407,481-candidate pool look like a two-year job; at the
-// walk's own throughput it is about ten nights, ONCE, and then only new
-// basketball uuids for ever after.
-const LIMIT = Math.max(0, Number(process.env.CS_LIMIT || 40000));
-// ⚠️ WITHOUT THIS A LONG RUN LOSES EVERYTHING. Stamps and hits are held in
-// memory and written at the end, so a job killed at the workflow's
-// timeout-minutes throws away an hour of calls and re-asks the same people
-// next time. The walk has had a time budget since v1 for exactly this.
-const TIME_BUDGET_MS = Math.max(1, Number(process.env.CS_TIME_BUDGET_MIN || 100)) * 60000;
+// ⚠️ THE TIME BUDGET GOVERNS, NOT A COUNT. 40000 was the walk's nightly
+// shape copied across without checking what actually limits this job, and it
+// turned a two-run exercise into "ten nights". The real ceilings are:
+//
+//   • GitHub hosted runners hard-stop a job at 6 HOURS. Nothing raises it.
+//   • The WAF pacing. 8 sessions at an 800ms gap is 593 calls/min; 16
+//     sessions is tested and is the sanctioned ceiling for a deliberate
+//     backfill (walk-registrations.yml), about 1,190/min.
+//
+// 407,481 candidates is 11.5 h at 8 sessions and 5.7 h at 16 — the second
+// fits inside the job ceiling with almost no margin, so this is a two-run
+// job, not a ten-night one. LIMIT now defaults to 0, meaning every due
+// candidate; the budget stops the run and the unreached are left UNSTAMPED so
+// they come first next time. The plan is ranked, so each run takes the best
+// of what is left.
+const LIMIT = Math.max(0, Number(process.env.CS_LIMIT || 0));
+// Default 300 min, inside the 6 h ceiling with room for checkout and commit.
+const TIME_BUDGET_MS = Math.max(1, Number(process.env.CS_TIME_BUDGET_MIN || 300)) * 60000;
 const RECHECK_DAYS = Math.max(1, Number(process.env.CS_RECHECK_DAYS || 30));
 const POOL_SIZE = Math.max(1, Number(process.env.CS_POOL_SIZE || 8));
 const GAP_MS = Math.max(1, Number(process.env.CS_GAP_MS || 800));
@@ -491,6 +498,18 @@ async function catchment() {
   const plan = LIMIT ? candidates.slice(0, LIMIT) : candidates;
   log(`  checked within ${RECHECK_DAYS}d, skipped : ${skippedRecent}`);
   log(`  probing this run            : ${plan.length} of ${candidates.length} due`);
+  const perMin = (60000 / GAP_MS) * POOL_SIZE;
+  const mins = perMin ? plan.length / perMin : 0;
+  log(`  pace                        : ${POOL_SIZE} session(s) at ${GAP_MS}ms ` +
+    `≈ ${Math.round(perMin)} calls/min`);
+  log(`  this plan                   : ≈${Math.round(mins)} min for ${plan.length}, ` +
+    `budget ${Math.round(TIME_BUDGET_MS / 60000)} min`);
+  if (mins > TIME_BUDGET_MS / 60000) {
+    log(`  ⚠️ THE BUDGET WILL STOP THIS RUN EARLY — about ` +
+      `${Math.round((TIME_BUDGET_MS / 60000) * perMin)} of ${plan.length} will be probed.`);
+    log('     The rest are unstamped and come first next run. Nothing is lost.');
+  }
+
   if (!plan.length) { log('Nothing to probe.'); process.exit(2); }
 
   const pool = phq.createPool({
