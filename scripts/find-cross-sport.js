@@ -2,7 +2,7 @@
 // scripts/find-cross-sport.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'find-cross-sport v6 2026-12-06 catchment-mode';
+const VERSION = 'find-cross-sport v8 2026-12-06 ranked-plan';
 
 //
 // Finds football registrations for children football has never seen, using the
@@ -100,6 +100,9 @@ const SEED_UNTRACKED = /^(1|true|yes)$/i.test(process.env.CS_SEED_UNTRACKED || '
 // That is a measurement of where the overlap comes from, not a guess about
 // where a child will register. Free to run, so run it before spending nights.
 const MODE = String(process.env.CS_MODE || 'probe').toLowerCase();
+const RANK = !/^(0|false|no)$/i.test(process.env.CS_RANK || 'true');
+const FIELDS = String(process.env.CS_FIELDS || 'history,sports')
+  .split(',').map(x => x.trim()).filter(Boolean);
 
 const log = (...a) => console.log(...a);
 const die = (m, c = 1) => { console.error(`FATAL: ${m}`); process.exit(c); };
@@ -284,15 +287,35 @@ function readSeeds() {
 // would produce an empty table that reads as "no signal", which is the
 // expensive mistake — so two whole sample values are printed first, with the
 // child's name removed, and the tally is only as good as what they show.
+// ⚠️ IN A MAP, THE KEY IS THE LABEL. v6 walked objects by recursing into
+// their VALUES and never collected the keys, so `history` — which run #5
+// showed is {seasonId: [teamId]} — contributed only TEAM ids. 384,191
+// distinct labels, one of them over 200 players, and the table read as "no
+// signal". It was the extractor, not the data: the season ids, which are the
+// grouping worth having, were never looked at.
+//
+// Keys are taken at the TOP LEVEL of each field only. One level down they
+// stop being groupings and become field names — `sports.Basketball` is a
+// label, the `gp` and `pts` inside it are not, and v7 put both in the table.
 function labelsOf(v, fields) {
   const out = new Set();
-  const visit = (x, depth) => {
-    if (x == null || depth > 3) return;
-    if (typeof x === 'string') { const s = x.trim(); if (s && s.length < 80) out.add(s); return; }
-    if (Array.isArray(x)) { for (const y of x) visit(y, depth + 1); return; }
-    if (typeof x === 'object') for (const k of Object.keys(x)) visit(x[k], depth + 1);
+  const add = (s, prefix) => {
+    const t = String(s || '').trim();
+    if (t && t.length < 80) out.add(prefix ? `${prefix}:${t}` : t);
   };
-  for (const f of fields) if (v && Object.prototype.hasOwnProperty.call(v, f)) visit(v[f], 0);
+  const visit = (x, depth, prefix) => {
+    if (x == null || depth > 3) return;
+    if (typeof x === 'string') { add(x, prefix); return; }
+    if (Array.isArray(x)) { for (const y of x) visit(y, depth + 1, prefix); return; }
+    if (typeof x !== 'object') return;
+    for (const k of Object.keys(x)) {
+      if (depth === 0) add(k, prefix);
+      visit(x[k], depth + 1, prefix);
+    }
+  };
+  for (const f of fields) {
+    if (v && Object.prototype.hasOwnProperty.call(v, f)) visit(v[f], 0, f);
+  }
   return out;
 }
 
@@ -303,12 +326,39 @@ function redact(v) {
   return c;
 }
 
+// Label statistics over the whole population: how often a label's players are
+// known to football, against the base rate. Used by catchment mode to report
+// and by probe mode to ORDER THE PLAN.
+function labelStats(all, known, fields, floor) {
+  const inBoth = new Map(), inAll = new Map();
+  let bothN = 0, allN = 0, noLabel = 0;
+  const labelsFor = new Map();
+  for (const [u, v] of all) {
+    const labs = labelsOf(v, fields);
+    if (!labs.size) { noLabel++; continue; }
+    labelsFor.set(u, labs);
+    allN++;
+    const both = known.has(u);
+    if (both) bothN++;
+    for (const s of labs) {
+      inAll.set(s, (inAll.get(s) || 0) + 1);
+      if (both) inBoth.set(s, (inBoth.get(s) || 0) + 1);
+    }
+  }
+  const base = allN ? bothN / allN : 0;
+  const lift = new Map();
+  for (const [s, n] of inAll) {
+    if (n < floor || !base) continue;
+    lift.set(s, ((inBoth.get(s) || 0) / n) / base);
+  }
+  return { inBoth, inAll, bothN, allN, noLabel, base, lift, labelsFor };
+}
+
+
 async function catchment() {
   log('CATCHMENT MODE — no PlayHQ call is made.');
   const all = readStattrackUuids(true);
   const known = readKnown();
-  const FIELDS = String(process.env.CS_FIELDS || 'history,sports')
-    .split(',').map(x => x.trim()).filter(Boolean);
   log(`fields inspected: ${JSON.stringify(FIELDS)}  (override with CS_FIELDS)`);
 
   log('');
@@ -322,31 +372,9 @@ async function catchment() {
   }
   if (!shown) log('  (none of the sampled uuids is known to football)');
 
-  const inBoth = new Map(), inAll = new Map();
-  let bothN = 0, allN = 0, noLabel = 0;
-  for (const [u, v] of all) {
-    const labs = labelsOf(v, FIELDS);
-    if (!labs.size) { noLabel++; continue; }
-    allN++;
-    const both = known.has(u);
-    if (both) bothN++;
-    for (const s of labs) {
-      inAll.set(s, (inAll.get(s) || 0) + 1);
-      if (both) inBoth.set(s, (inBoth.get(s) || 0) + 1);
-    }
-  }
-  log('');
-  log(`  players with at least one label : ${allN}`);
-  log(`  of those, known to football     : ${bothN}`);
-  log(`  players with NO label           : ${noLabel}`);
-  if (!allN) {
-    log('');
-    log('  ⚠️ NOTHING WAS EXTRACTED. That is a statement about the FIELD NAMES,');
-    log('     not about the data — read the two samples above and re-run with');
-    log('     CS_FIELDS set to whatever actually holds the association.');
-    process.exit(2);
-  }
-  const base = bothN / allN;
+  const FLOOR = Math.max(1, Number(process.env.CS_LABEL_FLOOR || 200));
+  const st = labelStats(all, known, FIELDS, FLOOR);
+  const { inBoth, inAll, bothN, allN, noLabel, base } = st;
   log(`  base rate (any label)           : ${(base * 100).toFixed(2)}%`);
   log('');
   log('  labels by FOOTBALL YIELD — how much likelier a player carrying this');
@@ -386,14 +414,14 @@ async function catchment() {
   const clubs = core.clubs || {};
   const clubName = (id) => (clubs[id] && (clubs[id].name || clubs[id])) || null;
 
-  const all = readStattrackUuids();
+  const all = readStattrackUuids(true);
   const known = readKnown();
 
   // ⚠️ THE INTERSECTION IS THE PREMISE, MEASURED. If almost none of
   // basketball's population is known to football, the ids are not shared and
   // every probe below is wasted. It is printed before a single call is made.
   let overlap = 0;
-  for (const u of all) if (known.has(u)) overlap++;
+  for (const u of all.keys()) if (known.has(u)) overlap++;
   const pct = all.size ? Math.round((overlap / all.size) * 1000) / 10 : 0;
   log('');
   log('── the premise ──');
@@ -411,7 +439,7 @@ async function catchment() {
   const cutoff = addDays(TODAY, -RECHECK_DAYS);
   const candidates = [];
   let skippedRecent = 0;
-  for (const u of all) {
+  for (const u of all.keys()) {
     if (known.has(u)) continue;
     const c = checked[u];
     // A HIT is never re-probed here — the walk owns them once they are seeded.
@@ -423,6 +451,43 @@ async function catchment() {
   // than re-asking the same head of the list every night.
   candidates.sort((a, b) =>
     String((checked[a] || {}).at || '').localeCompare(String((checked[b] || {}).at || '')));
+  // ⚠️ PROBE THE LIKELIEST FIRST. 407,481 candidates at 1-in-80 is ten
+  // nights; ordering them by measured football yield puts most of the finds
+  // in the first night or two. The score is built from the SAME label
+  // statistics catchment mode reports — no extra file, no extra call, and it
+  // is a measurement of where the 36,250 known-both players came from, not a
+  // prediction about any one child.
+  //
+  // ⚠️ A CANDIDATE WITH NO SCORED LABEL IS NOT LAST FOR EVER. It sorts after
+  // the scored ones within a run, but the checked-stamp means a run that
+  // reaches them never asks again, so the pool still drains.
+  if (RANK && candidates.length) {
+    const FLOOR = Math.max(1, Number(process.env.CS_LABEL_FLOOR || 200));
+    const st = labelStats(all, known, FIELDS, FLOOR);
+    if (st.lift.size) {
+      const score = (u) => {
+        const labs = st.labelsFor.get(u);
+        if (!labs) return 0;
+        let best = 0;
+        for (const s of labs) { const l = st.lift.get(s); if (l && l > best) best = l; }
+        return best;
+      };
+      const scored = new Map(candidates.map(u => [u, score(u)]));
+      candidates.sort((a, b) => (scored.get(b) - scored.get(a)) ||
+        String((checked[a] || {}).at || '').localeCompare(String((checked[b] || {}).at || '')));
+      const withScore = candidates.filter(u => scored.get(u) > 0).length;
+      log(`  ranked by football yield    : ${st.lift.size} scored label(s), ` +
+        `${withScore} of ${candidates.length} candidates carry one`);
+      const top = candidates.slice(0, Math.min(LIMIT || candidates.length, candidates.length));
+      const topScored = top.filter(u => scored.get(u) > 0).length;
+      log(`  this run's slice            : ${topScored} scored, ` +
+        `best ${(scored.get(candidates[0]) || 0).toFixed(2)}x`);
+    } else {
+      log('  \u26a0\ufe0f NO LABEL CLEARED THE FLOOR — the plan is in oldest-first order.');
+      log('     Run mode=catchment to see why before assuming there is no signal.');
+    }
+  }
+
   const plan = LIMIT ? candidates.slice(0, LIMIT) : candidates;
   log(`  checked within ${RECHECK_DAYS}d, skipped : ${skippedRecent}`);
   log(`  probing this run            : ${plan.length} of ${candidates.length} due`);
