@@ -2,7 +2,7 @@
 // scripts/find-cross-sport.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'find-cross-sport v3 2026-12-06 sparse-aware';
+const VERSION = 'find-cross-sport v5 2026-12-06 time-budget';
 
 //
 // Finds football registrations for children football has never seen, using the
@@ -69,12 +69,29 @@ const SEED_PATH = path.join(ROOT, 'data', 'seed-players.json');
 const CHECKED_PATH = path.join(ROOT, 'data', 'cross-sport-checked.json.gz');
 const REG_PATH = path.join(ROOT, 'data', 'registrations.json.gz');
 
-const LIMIT = Math.max(0, Number(process.env.CS_LIMIT || 4000));
+// ⚠️ A NIGHT'S WORTH, NOT AN ARBITRARY NUMBER. The walk does 40,382 people
+// in 68 minutes on the same pool at the same pace. 4000 was picked out of the
+// air and made the 407,481-candidate pool look like a two-year job; at the
+// walk's own throughput it is about ten nights, ONCE, and then only new
+// basketball uuids for ever after.
+const LIMIT = Math.max(0, Number(process.env.CS_LIMIT || 40000));
+// ⚠️ WITHOUT THIS A LONG RUN LOSES EVERYTHING. Stamps and hits are held in
+// memory and written at the end, so a job killed at the workflow's
+// timeout-minutes throws away an hour of calls and re-asks the same people
+// next time. The walk has had a time budget since v1 for exactly this.
+const TIME_BUDGET_MS = Math.max(1, Number(process.env.CS_TIME_BUDGET_MIN || 100)) * 60000;
 const RECHECK_DAYS = Math.max(1, Number(process.env.CS_RECHECK_DAYS || 30));
 const POOL_SIZE = Math.max(1, Number(process.env.CS_POOL_SIZE || 8));
 const GAP_MS = Math.max(1, Number(process.env.CS_GAP_MS || 800));
 const MAX_CALLS = Math.max(1, Number(process.env.CS_MAX_CALLS || 300));
 const DRY = /^(1|true|yes)$/i.test(process.env.CS_DRY || '');
+// ⚠️ A HIT OUTSIDE THE FIVE TRACKED COMPETITIONS IS REAL AND USELESS HERE.
+// Run #3 measured it: of 15 hits in 300 probes, 10 named an organisation not
+// in core.json — Mornington, Hawthorn AFC, SMJFL and NFNL clubs. Seeding them
+// means walking those children every night for ever to watch a competition
+// this dashboard does not hold. Tracked clubs only, unless asked otherwise;
+// the rest are counted and named so nothing is hidden.
+const SEED_UNTRACKED = /^(1|true|yes)$/i.test(process.env.CS_SEED_UNTRACKED || '');
 
 const log = (...a) => console.log(...a);
 const die = (m, c = 1) => { console.error(`FATAL: ${m}`); process.exit(c); };
@@ -184,6 +201,21 @@ function readStattrackUuids() {
       for (const k of Object.keys(j)) { uuids.add(k); fromKeys++; }
     }
   }
+  // ⚠️ 407,481 CANDIDATES IS 11+ HOURS OF CALLS. Whether that can be
+  // narrowed depends on what the shard VALUES hold, which this script has
+  // never looked at — it reads keys. One sample's field names cost nothing
+  // and decide whether a prioritised pass is possible at all.
+  try {
+    const f0 = path.join(dir, files[0]);
+    const j0 = JSON.parse(fs.readFileSync(f0, 'utf8'));
+    if (j0 && !Array.isArray(j0)) {
+      const k0 = Object.keys(j0)[0];
+      const v0 = j0[k0];
+      log(`  shard sample ${files[0]} — value fields: ` +
+        (v0 && typeof v0 === 'object' ? JSON.stringify(Object.keys(v0)) : JSON.stringify(v0)));
+    }
+  } catch (e) { log(`  (could not sample a shard: ${e.message})`); }
+
   log(`stattrack: ${files.length} shard(s), ${uuids.size} distinct uuid(s) ` +
     `(${fromKeys} from object keys, ${fromArray} from arrays, ${unreadable} unreadable)`);
   if (!uuids.size) {
@@ -296,7 +328,16 @@ function readSeeds() {
   const byClub = new Map();
   const errorSamples = [];
 
+  const startedAt = Date.now();
+  let stoppedForTime = false, notReached = 0;
   const result = await pool.each(plan, async (uuid, call) => {
+    // ⚠️ RETURNING EARLY IS SAFE HERE AND ONLY HERE: nothing is mutated
+    // before the call, so a skipped item leaves no half-written state and no
+    // stamp. It is simply not asked, and sorts first next run.
+    if (stoppedForTime || Date.now() - startedAt > TIME_BUDGET_MS) {
+      stoppedForTime = true; notReached++;
+      return;
+    }
     const json = await call(Q, { profileID: uuid }, 'PublicProfileTeams');
     const at = NOW;
     if (json.errors && json.errors.length) {
@@ -334,7 +375,13 @@ function readSeeds() {
 
   log('');
   log('── results ──');
-  log(`  probed                      : ${plan.length}`);
+  log(`  planned                     : ${plan.length}`);
+  log(`  probed                      : ${plan.length - notReached}`);
+  if (stoppedForTime) {
+    log(`  ⚠️ STOPPED ON THE TIME BUDGET after ${Math.round((Date.now() - startedAt) / 60000)} min` +
+      ` — ${notReached} not reached. They are unstamped and come first next`);
+    log('     run. Everything found before the stop IS written.');
+  }
   log(`  REGISTERED (0 teams + club) : ${registered}   <- the find`);
   log(`  already has football teams  : ${hasTeams}   (not first-timers; the walk should have them)`);
   log(`  football profile, no club   : ${noFootball}`);
@@ -355,21 +402,29 @@ function readSeeds() {
     for (const [c, n] of [...byClub.entries()].sort((a, b) => b[1] - a[1])) {
       log(`    ${String(n).padStart(5)}  ${c}`);
     }
-    const unknownOrg = hits.filter(h => !h.known).length;
-    if (unknownOrg) {
-      log(`  ⚠️ ${unknownOrg} hit(s) name a football organisation that is NOT in`);
-      log('     core.json. Real, but outside the five tracked competitions —');
-      log('     feed the ids to probe org-profile before reading anything into them.');
+    const tracked = hits.filter(h => h.known);
+    const untracked = hits.filter(h => !h.known);
+    log('');
+    log(`  of the ${hits.length} hit(s): ${tracked.length} at a TRACKED club, ` +
+      `${untracked.length} outside the five competitions`);
+    if (untracked.length && !SEED_UNTRACKED) {
+      log('  \u26a0\ufe0f The untracked ones are NOT seeded. They are real registrations');
+      log('     at clubs this dashboard does not hold, so walking them nightly');
+      log('     would buy nothing. Set seed_untracked=true to include them.');
     }
   }
 
   // ── write ────────────────────────────────────────────────────────────────
-  if (DRY) { log(''); log('DRY RUN — seed-players.json and the checked file are unchanged.'); process.exit(0); }
+  // ⚠️ EXIT 2, NOT 0. Run #3 exited 0 from a dry run, the workflow's
+  // commit step fired on code=='0', and `git add data/seed-players.json`
+  // killed the job on a file the dry run had deliberately not written.
+  // 0 means "new seeds written" and a dry run writes nothing.
+  if (DRY) { log(''); log('DRY RUN — seed-players.json and the checked file are unchanged.'); process.exit(2); }
 
   const seeds = readSeeds();
   const have = new Set(seeds.map(s => s.uuid));
   let added = 0;
-  for (const h of hits) {
+  for (const h of (SEED_UNTRACKED ? hits : hits.filter(x => x.known))) {
     if (have.has(h.uuid)) continue;
     seeds.push({ uuid: h.uuid, club: h.club, clubName: h.clubName,
       note: 'found via stattrack — 0 teams, lastInteractedOrganisation',
