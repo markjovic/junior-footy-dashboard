@@ -39,6 +39,12 @@ on:
         required: false
         default: ''
         type: string
+      rank:
+        description: 'rank — order the plan by measured football yield so the likeliest candidates are probed first. Default true; false restores oldest-first.'
+        required: false
+        default: 'true'
+        type: choice
+        options: ['true', 'false']
       repo:
         description: 'repo — which repository holds the player shards. Default markjovic/sports-players-stats; markjovic/stattrack is the front end and has no players/ folder (proven by run #1).'
         required: false
@@ -155,6 +161,12 @@ jobs:
           CS_SEED_UNTRACKED: ${{ github.event.inputs.seed_untracked }}
           CS_MODE: ${{ github.event.inputs.mode }}
           CS_FIELDS: ${{ github.event.inputs.fields }}
+          CS_RANK: ${{ github.event.inputs.rank }}
+          # ⚠️ 443,731 shard VALUES ARE HELD IN MEMORY NOW, not just their keys —
+          # ranking needs the history of every player, not only the candidates.
+          # The default heap is enough on paper and an OOM here would waste the
+          # whole run, so it is raised deliberately rather than discovered.
+          NODE_OPTIONS: '--max-old-space-size=6144'
         run: |
           set +e
           node --version
