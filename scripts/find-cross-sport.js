@@ -2,7 +2,7 @@
 // scripts/find-cross-sport.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'find-cross-sport v1 2026-12-06 stattrack-candidates';
+const VERSION = 'find-cross-sport v3 2026-12-06 sparse-aware';
 
 //
 // Finds football registrations for children football has never seen, using the
@@ -56,6 +56,15 @@ const store = require('./lib/store');
 
 const ROOT = path.resolve(__dirname, '..');
 const STATTRACK = path.resolve(ROOT, process.env.CS_STATTRACK || '../stattrack');
+// Relative to the checkout. Overridable because the first run proved the
+// layout was not what this script assumed.
+const INDEX_DIR = String(process.env.CS_INDEX_DIR || 'players/indexes');
+// ⚠️ A SPARSE CHECKOUT CHANGES WHAT AN ABSENT FOLDER MEANS. Under a cone
+// checkout the rest of the repository is not on disk at all, so a missing
+// players/indexes says the CONE is wrong, not that the repo is. Opposite
+// diagnoses, opposite fixes — and the tree walk below would otherwise report
+// an almost-empty working copy as "the wrong repository".
+const SPARSE = /^(1|true|yes)$/i.test(process.env.CS_SPARSE || '');
 const SEED_PATH = path.join(ROOT, 'data', 'seed-players.json');
 const CHECKED_PATH = path.join(ROOT, 'data', 'cross-sport-checked.json.gz');
 const REG_PATH = path.join(ROOT, 'data', 'registrations.json.gz');
@@ -99,14 +108,67 @@ const Q = `query PublicProfileTeams($profileID: ID!) {
 // one actually found is LOGGED. A silent zero here would look exactly like
 // "basketball and football share no ids", which is the conclusion this whole
 // exercise exists to test — the most expensive possible thing to get wrong.
+// ⚠️ WHEN THE PATH IS WRONG, SAY WHERE THE DATA ACTUALLY IS. v1 died with
+// "players/indexes does not exist" and nothing else, which is true and
+// useless: the checkout had succeeded, the repo was simply the wrong one of
+// the pair. One run should locate the shards, not just report their absence.
+// Run #1, 2026-12-06, cost a dispatch to learn one path was wrong.
+function describeCheckout() {
+  log('');
+  log(`── what IS in ${STATTRACK} ──`);
+  let top = [];
+  try { top = fs.readdirSync(STATTRACK, { withFileTypes: true }); }
+  catch (e) { log(`  cannot read it at all: ${e.message}`); return; }
+  if (!top.length) { log('  EMPTY — the checkout step did not put anything here.'); return; }
+  for (const d of top.slice(0, 40)) log(`  ${d.isDirectory() ? 'dir ' : 'file'}  ${d.name}`);
+  // Any directory holding a pile of .json files is a candidate shard folder,
+  // whatever it is called.
+  const found = [];
+  const walk = (rel, depth) => {
+    if (depth > 3 || found.length > 25) return;
+    let ents;
+    try { ents = fs.readdirSync(path.join(STATTRACK, rel), { withFileTypes: true }); }
+    catch (e) { return; }
+    const jsons = ents.filter(e => e.isFile() && e.name.endsWith('.json')).length;
+    if (jsons >= 5) found.push({ rel: rel || '.', jsons });
+    for (const e of ents) {
+      if (!e.isDirectory() || e.name === '.git' || e.name === 'node_modules') continue;
+      walk(rel ? path.join(rel, e.name) : e.name, depth + 1);
+    }
+  };
+  walk('', 0);
+  log('');
+  if (found.length) {
+    log('  directories holding 5+ .json files, to depth 3 — the shards are');
+    log('  probably one of these. Re-run with CS_INDEX_DIR set to it:');
+    for (const f of found.sort((a, b) => b.jsons - a.jsons).slice(0, 15)) {
+      log(`    ${String(f.jsons).padStart(6)} json  ${f.rel}`);
+    }
+  } else if (SPARSE) {
+    log('  NO directory here holds 5+ .json files — BUT THIS CHECKOUT IS SPARSE,');
+    log('  so almost nothing is on disk by design. The cone asked for was');
+    log(`  "${INDEX_DIR}" and it did not materialise, which means the PATH is`);
+    log('  wrong, NOT the repository. Do not go looking at the other repo on');
+    log('  the strength of this listing — it would look identical either way.');
+    log('  Find the real path on GitHub, then set the `index_dir` input.');
+  } else {
+    log('  NO directory here holds 5+ .json files. This is very likely the');
+    log('  wrong repository of the pair — REPO_MANIFEST.md is canonical for');
+    log('  markjovic/sports-players-stats AND markjovic/stattrack, and');
+    log('  players/indexes is written by nightly-crawl.js. Set the workflow\'s');
+    log('  `repo` input to the other one.');
+  }
+}
+
 function readStattrackUuids() {
-  const dir = path.join(STATTRACK, 'players', 'indexes');
+  const dir = path.join(STATTRACK, INDEX_DIR);
   if (!fs.existsSync(dir)) {
-    die(`${dir} does not exist. Is the stattrack checkout at ${STATTRACK}? ` +
-      `Set CS_STATTRACK, or check the workflow's second actions/checkout step.`);
+    describeCheckout();
+    die(`\n${dir} does not exist. The checkout itself may be fine — see above ` +
+      `for what is actually in it. Set the workflow's \`repo\` or \`index_dir\` input.`);
   }
   const files = fs.readdirSync(dir).filter(f => f.endsWith('.json'));
-  if (!files.length) die(`${dir} holds no .json shard`);
+  if (!files.length) { describeCheckout(); die(`${dir} exists but holds no .json shard`); }
   const uuids = new Set();
   let fromKeys = 0, fromArray = 0, unreadable = 0;
   for (const f of files) {
@@ -174,7 +236,8 @@ function readSeeds() {
 
 (async () => {
   log(`=== ${VERSION} (playhq ${phq.LIB_VERSION}, store ${store.STORE_VERSION}) ===`);
-  log(`stattrack: ${STATTRACK}   limit ${LIMIT || 'none'}   recheck after ${RECHECK_DAYS}d` +
+  log(`source: ${STATTRACK}   index: ${INDEX_DIR}${SPARSE ? ' (sparse)' : ''}` +
+    `   limit ${LIMIT || 'none'}   recheck after ${RECHECK_DAYS}d` +
     (DRY ? '   DRY RUN — nothing written' : ''));
 
   const core = JSON.parse(fs.readFileSync(store.CORE_PATH, 'utf8'));
