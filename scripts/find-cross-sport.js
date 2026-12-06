@@ -2,7 +2,7 @@
 // scripts/find-cross-sport.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'find-cross-sport v5 2026-12-06 time-budget';
+const VERSION = 'find-cross-sport v6 2026-12-06 catchment-mode';
 
 //
 // Finds football registrations for children football has never seen, using the
@@ -92,6 +92,14 @@ const DRY = /^(1|true|yes)$/i.test(process.env.CS_DRY || '');
 // this dashboard does not hold. Tracked clubs only, unless asked otherwise;
 // the rest are counted and named so nothing is hidden.
 const SEED_UNTRACKED = /^(1|true|yes)$/i.test(process.env.CS_SEED_UNTRACKED || '');
+// ⚠️ CATCHMENT MODE MAKES NO PLAYHQ CALLS AT ALL. Run #4 showed the shard
+// values carry `sports` and `history`, so the question "which basketball
+// associations actually produce players in our five competitions" can be
+// answered from the two repos alone — by tallying those fields for the 36,250
+// uuids ALREADY KNOWN to football against the rest, and reading the lift.
+// That is a measurement of where the overlap comes from, not a guess about
+// where a child will register. Free to run, so run it before spending nights.
+const MODE = String(process.env.CS_MODE || 'probe').toLowerCase();
 
 const log = (...a) => console.log(...a);
 const die = (m, c = 1) => { console.error(`FATAL: ${m}`); process.exit(c); };
@@ -177,7 +185,9 @@ function describeCheckout() {
   }
 }
 
-function readStattrackUuids() {
+// Returns uuid -> value when `withValues`, else a Set of uuids. The probe path
+// only ever needed the keys; catchment mode needs what is beside them.
+function readStattrackUuids(withValues) {
   const dir = path.join(STATTRACK, INDEX_DIR);
   if (!fs.existsSync(dir)) {
     describeCheckout();
@@ -186,7 +196,7 @@ function readStattrackUuids() {
   }
   const files = fs.readdirSync(dir).filter(f => f.endsWith('.json'));
   if (!files.length) { describeCheckout(); die(`${dir} exists but holds no .json shard`); }
-  const uuids = new Set();
+  const uuids = withValues ? new Map() : new Set();
   let fromKeys = 0, fromArray = 0, unreadable = 0;
   for (const f of files) {
     let j;
@@ -195,10 +205,10 @@ function readStattrackUuids() {
     if (Array.isArray(j)) {
       for (const x of j) {
         const u = typeof x === 'string' ? x : (x && (x.uuid || x.id));
-        if (u) { uuids.add(String(u)); fromArray++; }
+        if (u) { withValues ? uuids.set(String(u), x) : uuids.add(String(u)); fromArray++; }
       }
     } else if (j && typeof j === 'object') {
-      for (const k of Object.keys(j)) { uuids.add(k); fromKeys++; }
+      for (const k of Object.keys(j)) { withValues ? uuids.set(k, j[k]) : uuids.add(k); fromKeys++; }
     }
   }
   // ⚠️ 407,481 CANDIDATES IS 11+ HOURS OF CALLS. Whether that can be
@@ -266,8 +276,108 @@ function readSeeds() {
   catch (e) { console.error(`  ⚠️ ${path.basename(SEED_PATH)}: ${e.message} — starting fresh`); return []; }
 }
 
+// ── CATCHMENT ───────────────────────────────────────────────────────────
+// ⚠️ THE SHAPE OF `history` IS NOT KNOWN TO THIS SCRIPT. It was named by one
+// sample line and nothing more, so rather than assume a structure this walks
+// the value and collects every string it finds under the fields that could
+// hold an association, to a shallow depth. A wrong guess about the shape
+// would produce an empty table that reads as "no signal", which is the
+// expensive mistake — so two whole sample values are printed first, with the
+// child's name removed, and the tally is only as good as what they show.
+function labelsOf(v, fields) {
+  const out = new Set();
+  const visit = (x, depth) => {
+    if (x == null || depth > 3) return;
+    if (typeof x === 'string') { const s = x.trim(); if (s && s.length < 80) out.add(s); return; }
+    if (Array.isArray(x)) { for (const y of x) visit(y, depth + 1); return; }
+    if (typeof x === 'object') for (const k of Object.keys(x)) visit(x[k], depth + 1);
+  };
+  for (const f of fields) if (v && Object.prototype.hasOwnProperty.call(v, f)) visit(v[f], 0);
+  return out;
+}
+
+function redact(v) {
+  if (!v || typeof v !== 'object') return v;
+  const c = JSON.parse(JSON.stringify(v));
+  if ('name' in c) c.name = '<redacted>';
+  return c;
+}
+
+async function catchment() {
+  log('CATCHMENT MODE — no PlayHQ call is made.');
+  const all = readStattrackUuids(true);
+  const known = readKnown();
+  const FIELDS = String(process.env.CS_FIELDS || 'history,sports')
+    .split(',').map(x => x.trim()).filter(Boolean);
+  log(`fields inspected: ${JSON.stringify(FIELDS)}  (override with CS_FIELDS)`);
+
+  log('');
+  log('── two sample values, names removed ──');
+  let shown = 0;
+  for (const [u, v] of all) {
+    if (shown >= 2) break;
+    if (!known.has(u)) continue;
+    log(`  ${u}: ${JSON.stringify(redact(v)).slice(0, 700)}`);
+    shown++;
+  }
+  if (!shown) log('  (none of the sampled uuids is known to football)');
+
+  const inBoth = new Map(), inAll = new Map();
+  let bothN = 0, allN = 0, noLabel = 0;
+  for (const [u, v] of all) {
+    const labs = labelsOf(v, FIELDS);
+    if (!labs.size) { noLabel++; continue; }
+    allN++;
+    const both = known.has(u);
+    if (both) bothN++;
+    for (const s of labs) {
+      inAll.set(s, (inAll.get(s) || 0) + 1);
+      if (both) inBoth.set(s, (inBoth.get(s) || 0) + 1);
+    }
+  }
+  log('');
+  log(`  players with at least one label : ${allN}`);
+  log(`  of those, known to football     : ${bothN}`);
+  log(`  players with NO label           : ${noLabel}`);
+  if (!allN) {
+    log('');
+    log('  ⚠️ NOTHING WAS EXTRACTED. That is a statement about the FIELD NAMES,');
+    log('     not about the data — read the two samples above and re-run with');
+    log('     CS_FIELDS set to whatever actually holds the association.');
+    process.exit(2);
+  }
+  const base = bothN / allN;
+  log(`  base rate (any label)           : ${(base * 100).toFixed(2)}%`);
+  log('');
+  log('  labels by FOOTBALL YIELD — how much likelier a player carrying this');
+  log('  label is to be known to football than the population average.');
+  log('  Only labels on 200+ players, so a lift of 9x on nine people cannot');
+  log('  lead the table.');
+  log('');
+  log(`  ${'both'.padStart(7)} ${'total'.padStart(8)} ${'rate'.padStart(7)} ${'lift'.padStart(6)}  label`);
+  const rows = [];
+  for (const [s, n] of inAll) {
+    if (n < 200) continue;
+    const b = inBoth.get(s) || 0;
+    rows.push({ s, n, b, rate: b / n, lift: (b / n) / base });
+  }
+  rows.sort((x, y) => y.lift - x.lift || y.n - x.n);
+  for (const r of rows.slice(0, 30)) {
+    log(`  ${String(r.b).padStart(7)} ${String(r.n).padStart(8)} ` +
+      `${(r.rate * 100).toFixed(1).padStart(6)}% ${r.lift.toFixed(2).padStart(5)}x  ${r.s}`);
+  }
+  log('');
+  log(`  ${rows.length} label(s) over the 200-player floor, of ${inAll.size} seen.`);
+  log('  ⚠️ A HIGH LIFT IS NOT A PREDICTION ABOUT ONE CHILD. It says this');
+  log('     label\'s players have historically turned up in our competitions');
+  log('     more often, which is what makes it worth probing them first.');
+  process.exit(2);
+}
+
+
 (async () => {
   log(`=== ${VERSION} (playhq ${phq.LIB_VERSION}, store ${store.STORE_VERSION}) ===`);
+  if (MODE === 'catchment') { await catchment(); return; }
   log(`source: ${STATTRACK}   index: ${INDEX_DIR}${SPARSE ? ' (sparse)' : ''}` +
     `   limit ${LIMIT || 'none'}   recheck after ${RECHECK_DAYS}d` +
     (DRY ? '   DRY RUN — nothing written' : ''));
