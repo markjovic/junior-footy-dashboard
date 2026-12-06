@@ -28,6 +28,17 @@ name: Find cross-sport registrations
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: 'mode — probe (default) calls PlayHQ. catchment makes NO call at all: it tallies which basketball labels actually produce players in our competitions, using the 36,250 uuids already in both repos.'
+        required: false
+        default: 'probe'
+        type: choice
+        options: ['probe', 'catchment']
+      fields:
+        description: 'fields — catchment mode only. Shard value fields to read labels from. Default history,sports.'
+        required: false
+        default: ''
+        type: string
       repo:
         description: 'repo — which repository holds the player shards. Default markjovic/sports-players-stats; markjovic/stattrack is the front end and has no players/ folder (proven by run #1).'
         required: false
@@ -142,6 +153,8 @@ jobs:
           CS_RECHECK_DAYS: ${{ github.event.inputs.recheck_days }}
           CS_DRY: ${{ github.event.inputs.dry }}
           CS_SEED_UNTRACKED: ${{ github.event.inputs.seed_untracked }}
+          CS_MODE: ${{ github.event.inputs.mode }}
+          CS_FIELDS: ${{ github.event.inputs.fields }}
         run: |
           set +e
           node --version
