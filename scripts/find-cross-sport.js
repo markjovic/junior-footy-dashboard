@@ -2,7 +2,7 @@
 // scripts/find-cross-sport.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'find-cross-sport v14 2026-12-08 resolve-season-and-team';
+const VERSION = 'find-cross-sport v16 2026-12-08 real-team-index-shape';
 
 //
 // Finds football registrations for children football has never seen, using the
@@ -127,6 +127,33 @@ function basketballOf(v) {
 const TEAM_INDEX = String(process.env.CS_TEAM_INDEX || 'data/team-index.json');
 const SEASON_INDEX = String(process.env.CS_SEASON_INDEX || 'data/sports-index.json');
 const AGE_RE2 = /\bU\s?(\d{1,2})\b/i;
+// ⚠️ A THREE-YEAR-OLD AGE IS NOT AN AGE. The youngest-grade rule gives the
+// player's age group IN THAT SEASON. Put a 2025 U12 on a 2027 roster and it
+// reads as "this child is U12 now" — wrong by however many years have
+// passed, and worse, the age FILTER would then place them in U12.
+//
+// So the age is carried only when the season it came from is recent. Beyond
+// that the season and team are still shown, and the team name usually
+// carries the age anyway ("Knox Raiders U12 Girls"), but no age chip is
+// written and nothing is filtered by it. Better no age than a confident
+// wrong one.
+const AGE_MAX_DAYS = Math.max(1, Number(process.env.CS_AGE_MAX_DAYS || 450));
+// ⚠️ THE AGE IS IN THE GRADE, NOT THE TEAM NAME. Run #9 showed the real
+// team-index shape: { "2020": [ {id, n, sid, comp, grade} ] } — keyed by
+// YEAR, holding ARRAYS, the name in `n` and the grade in `grade`
+// ("Wednesday Open Boys", "Under 14 Boys"). v14 looked for "U14" in the team
+// NAME and found 0 of 443,753. Both spellings are accepted, and a grade with
+// no junior age in it (Senior, Open, Men's A) yields none rather than a
+// wrong one.
+const GRADE_AGE_RE = /\bU\s?(\d{1,2})\b|\bUnder[\s-]?(\d{1,2})\b/i;
+function ageFromGrade(g) {
+  const m = GRADE_AGE_RE.exec(String(g || ''));
+  if (!m) return '';
+  const n = Number(m[1] || m[2]);
+  // A junior age group. 23 is the top of what junior football uses; beyond
+  // that it is a senior grade whose name happens to hold a number.
+  return (n >= 5 && n <= 23) ? 'U' + n : '';
+}
 
 function sampleOf(obj, n) {
   const out = [];
@@ -149,17 +176,33 @@ function loadTeams() {
   const root = (j && !Array.isArray(j) && (j.teams || j.index)) || j;
   log(`  team index sample — ${sampleOf(root, 1).join('') || '(empty)'}`);
   const m = new Map();
-  const put = (id, v) => {
+  const put = (t) => {
+    if (!t || typeof t !== 'object') return;
+    const id = t.id || t.teamId;
     if (!id) return;
-    const name = typeof v === 'string' ? v : (v && (v.name || v.teamName || v.n));
-    if (!name) return;
-    const hit = AGE_RE2.exec(String(name));
-    m.set(String(id), { n: String(name), a: hit ? 'U' + hit[1] : '' });
+    const name = t.n || t.name || t.teamName || '';
+    // The grade carries the age; the name is a nickname ("Daves Ballers").
+    const a2 = ageFromGrade(t.grade || t.gradeName || '') || ageFromGrade(name);
+    m.set(String(id), { n: String(name || ''), a: a2, g: String(t.grade || '') });
   };
-  if (Array.isArray(root)) for (const x of root) put(x && (x.id || x.teamId), x);
-  else if (root && typeof root === 'object') for (const [k, v] of Object.entries(root)) put(k, v);
+  const eat = (v) => {
+    if (Array.isArray(v)) { for (const x of v) put(x); return; }
+    if (v && typeof v === 'object') {
+      // Either {id: teamObj} or {year: [teamObj]} — both occur, and the
+      // second is what this repo actually uses.
+      for (const [k, x] of Object.entries(v)) {
+        if (Array.isArray(x)) { for (const y of x) put(y); continue; }
+        if (x && typeof x === 'object') put(Object.prototype.hasOwnProperty.call(x, 'id') ? x : { ...x, id: k });
+      }
+    }
+  };
+  eat(root);
   const withAge = [...m.values()].filter(x => x.a).length;
-  log(`  team index: ${m.size} team(s), ${withAge} with an age in the name`);
+  log(`  team index: ${m.size} team(s), ${withAge} with a junior age in the grade`);
+  if (m.size && !withAge) {
+    log('  \u26a0\ufe0f NOT ONE AGE PARSED. The ids loaded, so the shape is right and the');
+    log('     GRADE spelling is not. Print a grade from the sample above.');
+  }
   return m.size ? m : null;
 }
 
@@ -209,8 +252,17 @@ function basketballDetail(v, teams, seasons) {
     const num = t.a ? Number(t.a.slice(1)) : 0;
     if (num && num < lowest) { lowest = num; age = t.a; }
   }
+  const sd = best.s && best.s.d ? String(best.s.d).slice(0, 10) : '';
+  let staleDays = null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(sd)) {
+    const [yy, mo, da] = sd.split('-').map(Number);
+    staleDays = Math.round((Date.now() - Date.UTC(yy, mo - 1, da)) / 86400000);
+  }
   const out = {};
-  if (age) out.age = age;
+  if (age) {
+    if (staleDays === null || staleDays <= AGE_MAX_DAYS) out.age = age;
+    else { out.ageStale = age; out.staleDays = staleDays; }
+  }
   if (best.s && best.s.n) out.season = best.s.n;
   if (names.length) out.team = names[0];
   return Object.keys(out).length ? out : null;
@@ -559,6 +611,65 @@ function labelStats(all, known, fields, floor) {
 }
 
 
+// ── ENRICH ───────────────────────────────────────────────────────────
+// ⚠️ NO PLAYHQ CALL. The 5,489 seeds already found need their basketball
+// detail attached, and none of it comes from PlayHQ — it is all in the
+// stattrack index. Re-probing them is not merely wasteful, it is IMPOSSIBLE:
+// a `registered` outcome is never re-probed by design, so a recheck_days=1
+// run re-asks 300,000 known misses and never touches a single seed. That
+// instruction was given and cost a 6,000-call run on 2026-12-08.
+async function enrich() {
+  log('ENRICH MODE — no PlayHQ call is made. Seeds are re-read from the index.');
+  if (!fs.existsSync(SEED_PATH)) die(`${SEED_PATH} does not exist — nothing to enrich.`);
+  let file;
+  try { file = JSON.parse(fs.readFileSync(SEED_PATH, 'utf8')); }
+  catch (e) { die(`seed-players.json: ${e.message}`); }
+  const seeds = (file && file.players) || [];
+  if (!seeds.length) { log('seed-players.json holds no players.'); process.exit(2); }
+
+  const all = readStattrackUuids(true);
+  log('');
+  log('── resolving ids to names ──');
+  const teamIdx = loadTeams();
+  const seasonIdx = loadSeasons();
+
+  let changed = 0, noShard = 0;
+  let gotAge = 0, gotSeason = 0, gotTeam = 0, gotBall = 0, staleAge = 0;
+  for (const s of seeds) {
+    if (!s || !s.uuid) continue;
+    const v = all.get(s.uuid);
+    if (!v) { noShard++; continue; }
+    const before = JSON.stringify(s);
+    const bb = basketballOf(v);
+    const d = basketballDetail(v, teamIdx, seasonIdx) || {};
+    if (bb) { s.bball = bb; gotBall++; }
+    if (d.age) { s.likelyAge = d.age; gotAge++; }
+    else if (d.ageStale) { delete s.likelyAge; staleAge++; }
+    if (d.season) { s.bbSeason = d.season; gotSeason++; }
+    if (d.team) { s.bbTeam = d.team; gotTeam++; }
+    if (JSON.stringify(s) !== before) changed++;
+  }
+
+  log('');
+  log('── enrich ──');
+  log(`  seeds in the file            : ${seeds.length}`);
+  log(`  not in the stattrack index   : ${noShard}`);
+  log(`  changed                      : ${changed}`);
+  log(`  basketball totals            : ${gotBall}`);
+  log(`  age (season recent enough)   : ${gotAge}`);
+  log(`  age withheld as too old      : ${staleAge}`);
+  log(`  season label                 : ${gotSeason}`);
+  log(`  team name                    : ${gotTeam}`);
+  if (DRY) { log(''); log('DRY RUN — seed-players.json is unchanged.'); process.exit(2); }
+  if (!changed) { log(''); log('Nothing changed.'); process.exit(2); }
+  file.players = seeds.sort((a, b) => a.uuid.localeCompare(b.uuid));
+  fs.writeFileSync(SEED_PATH, JSON.stringify(file, null, 2) + '\n');
+  log('');
+  log(`Wrote data/seed-players.json — ${changed} seed(s) updated`);
+  process.exit(0);
+}
+
+
 async function catchment() {
   log('CATCHMENT MODE — no PlayHQ call is made.');
   const all = readStattrackUuids(true);
@@ -636,6 +747,7 @@ async function catchment() {
 (async () => {
   log(`=== ${VERSION} (playhq ${phq.LIB_VERSION}, store ${store.STORE_VERSION}) ===`);
   if (MODE === 'catchment') { await catchment(); return; }
+  if (MODE === 'enrich') { await enrich(); return; }
   log(`source: ${STATTRACK}   index: ${INDEX_DIR}${SPARSE ? ' (sparse)' : ''}` +
     `   limit ${LIMIT || 'none'}   recheck after ${RECHECK_DAYS}d` +
     (DRY ? '   DRY RUN — nothing written' : ''));
