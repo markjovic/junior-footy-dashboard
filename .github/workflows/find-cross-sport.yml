@@ -29,11 +29,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'mode — probe (default) calls PlayHQ. catchment makes NO call at all: it tallies which basketball labels actually produce players in our competitions, using the 36,250 uuids already in both repos.'
+        description: 'mode — probe (default) calls PlayHQ. enrich attaches basketball detail to seeds already found, with NO call. catchment makes NO call at all: it tallies which basketball labels actually produce players in our competitions, using the 36,250 uuids already in both repos.'
         required: false
         default: 'probe'
         type: choice
-        options: ['probe', 'catchment']
+        options: ['probe', 'catchment', 'enrich']
       fields:
         description: 'fields — catchment mode only. Shard value fields to read labels from. Default history,sports.'
         required: false
