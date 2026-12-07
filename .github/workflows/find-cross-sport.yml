@@ -152,7 +152,19 @@ jobs:
           path: stattrack
           token: ${{ secrets.STATTRACK_TOKEN || github.token }}
           filter: blob:none
-          sparse-checkout: ${{ github.event.inputs.index_dir || 'players/indexes' }}
+          # ⚠️ `data` IS IN THE CONE TO FIND THE NAME LOOKUP. history is
+          # {seasonId: [teamId]} with no names anywhere, so an age, a season
+          # label or a team name all need the same map — REPO_MANIFEST.md
+          # names data/sports-index.json as the seasons-and-grades file. The
+          # step below prints what actually arrived and how big it is, so if
+          # `data` turns out to be heavy it can be removed from the cone
+          # knowing the cost rather than guessing it.
+          # ⚠️ A BLOCK SCALAR, NOT AN EXPRESSION WITH A NEWLINE IN IT. An
+          # inline format() carrying a line break is not valid YAML and the
+          # whole workflow fails to parse — caught locally, not by a run.
+          sparse-checkout: |
+            ${{ github.event.inputs.index_dir || 'players/indexes' }}
+            data
           sparse-checkout-cone-mode: true
 
       - name: What the sparse checkout actually produced
@@ -167,6 +179,16 @@ jobs:
           else
             echo "::warning::stattrack/$target is NOT present after a sparse checkout."
             echo "Either the cone is wrong or the folder does not exist in this repo."
+          fi
+          # What is in data/? This is the hunt for the id -> name lookup that
+          # an age, a season label and a team name all depend on. Sizes, so a
+          # file too big to want in the cone is obvious.
+          if [ -d stattrack/data ]; then
+            echo "data/ is $(du -sh stattrack/data | cut -f1):"
+            find stattrack/data -maxdepth 2 -type f -printf '%10s  %p\n' 2>/dev/null \
+              | sort -rn | head -30
+          else
+            echo "::warning::stattrack/data is not present — the cone did not fetch it."
           fi
 
       - name: Find
