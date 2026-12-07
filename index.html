@@ -764,6 +764,7 @@ body{overflow-x:hidden}
   border-radius:3px;flex-shrink:0}
 .rv-src-p{background:rgba(34,197,94,.12);border:1px solid rgba(34,197,94,.3);color:#22c55e}
 .rv-src-r{background:rgba(240,192,64,.12);border:1px solid rgba(240,192,64,.3);color:var(--gold)}
+.rv-src-i{background:rgba(168,85,247,.12);border:1px solid rgba(168,85,247,.32);color:#a855f7}
 .rv-det{font-family:'DM Mono',monospace;font-size:10px;color:var(--tx2);flex:0 1 auto;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rv-where{font-family:'DM Mono',monospace;font-size:10px;color:var(--tx3);flex:1 1 200px;
@@ -827,7 +828,7 @@ body{overflow-x:hidden}
 <div id="toast-host"></div>
 <header class="hdr">
   <div class="logo">Local Footy <span>Dashboard</span></div>
-  <span class="hdr-meta" style="font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:var(--gold);background:rgba(240,192,64,0.1);border:1px solid rgba(240,192,64,0.25);border-radius:4px;padding:2px 8px">v1.42</span>
+  <span class="hdr-meta" style="font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:var(--gold);background:rgba(240,192,64,0.1);border:1px solid rgba(240,192,64,0.25);border-radius:4px;padding:2px 8px">v1.43</span>
   <span id="dev-badge" style="display:none;font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:#f97316;background:rgba(249,115,22,0.1);border:1px solid rgba(249,115,22,0.3);border-radius:4px;padding:2px 8px">DEV MODE</span>
   <button class="hdr-btn" id="filter-toggle" onclick="toggleSidebar()" style="display:none">⊟ Filters</button>
   <span class="fv-switch" id="view-switch" style="display:none">
@@ -1089,6 +1090,7 @@ body{overflow-x:hidden}
           <button id="rvs-all" class="on" onclick="setRosterSource('all')">ALL</button>
           <button id="rvs-p"            onclick="setRosterSource('p')">PLAYED</button>
           <button id="rvs-r"            onclick="setRosterSource('r')">REGISTERED</button>
+          <button id="rvs-i"            onclick="setRosterSource('i')">CLUB ONLY</button>
         </span>
         <button class="hdr-btn" onclick="resetRosterFilters()"
           title="Clear the club, source and search filters">CLEAR</button>
@@ -1341,7 +1343,7 @@ body{overflow-x:hidden}
       <div style="display:flex;flex-direction:column;gap:10px">
         <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;padding:6px 10px;background:var(--s2);border-radius:var(--r)">
           <span style="color:var(--tx3);font-family:'DM Mono',monospace;letter-spacing:0.5px">VERSION</span>
-          <span style="color:var(--gold);font-family:'DM Mono',monospace;font-weight:500">v1.42</span>
+          <span style="color:var(--gold);font-family:'DM Mono',monospace;font-weight:500">v1.43</span>
         </div>
 
 
@@ -3065,7 +3067,7 @@ function syncTransferToggles() {
 // what carries syncURL — so both could be read from a link and never written
 // to one. One writer here, called by the setter and by both URL readers.
 function syncRosterControls() {
-  [['all', 'rvs-all'], ['p', 'rvs-p'], ['r', 'rvs-r']].forEach(([k, id]) => {
+  [['all', 'rvs-all'], ['p', 'rvs-p'], ['r', 'rvs-r'], ['i', 'rvs-i']].forEach(([k, id]) => {
     const b = document.getElementById(id);
     if (b) b.classList.toggle('on', k === (S.rosterSource || 'all'));
   });
@@ -4374,9 +4376,18 @@ function resetRosterFilters() {
   saveFilters();
 }
 
+// ⚠️ THREE SOURCES, AND THE THIRD IS DEDUCED. PLAYED and REGISTERED are
+// both READ from PlayHQ — a game line, or a registration naming a season.
+// CLUB ONLY is INFERRED: the player has a lastInteractedOrganisation and no
+// team anywhere, which dates the registration to the open season because a
+// played season would have a team by now. It is the weaker claim and must
+// never be mistaken for the other two, hence its own word and its own colour.
+// docs/seed_players_design.md §3.4.
 const rvSrcTag = (src) => src === 'p'
   ? '<span class="rv-src rv-src-p" title="Has played a game for this team">PLAYED</span>'
-  : '<span class="rv-src rv-src-r" title="Registered — no game yet">REGISTERED</span>';
+  : src === 'i'
+    ? '<span class="rv-src rv-src-i" title="DEDUCED, not read. PlayHQ lists this player\u2019s club but no team anywhere, so they have registered for the season now open \u2014 the club has not picked its sides yet. No age or team is known.">CLUB ONLY</span>'
+    : '<span class="rv-src rv-src-r" title="Registered — no game yet">REGISTERED</span>';
 
 // A PLAYED row has a season with games, so the panel can be opened the way the
 // cross-season search opens it — loading that season first. A REGISTERED row
@@ -4572,7 +4583,9 @@ function renderRosters() {
   }
 
   const src = S.rosterSource || 'all';
-  const keep = (row) => src === 'all' || (src === 'p' ? row.s === 'p' : row.s !== 'p');
+  // ⚠️ `row.s !== 'p'` WOULD PUT CLUB ONLY UNDER REGISTERED. They are
+  // different claims and the switch now has a button for each.
+  const keep = (row) => src === 'all' || row.s === src;
   // A team passes when it matches both filters. An UNASSIGNED row has no team
   // and therefore no grade: it matches on its own age, and is excluded by any
   // grade filter rather than being quietly shown under one it is not in.
@@ -10493,7 +10506,7 @@ async function init() {
       if (VIEW_IDS.includes(f.view)) S.view = f.view;
       if (typeof f.rosterSeason === 'string') S.rosterSeason = f.rosterSeason;
       if (typeof f.rosterClub === 'string') S.rosterClub = f.rosterClub;
-      if (['all', 'p', 'r'].includes(f.rosterSource)) S.rosterSource = f.rosterSource;
+      if (['all', 'p', 'r', 'i'].includes(f.rosterSource)) S.rosterSource = f.rosterSource;
       if (['age','club','venue','winners'].includes(f.finalsMode)) S.finalsMode = f.finalsMode;
       if (['date','venue'].includes(f.venueGroup)) S.venueGroup = f.venueGroup;
       if (typeof f.clubSummaryOpen === 'boolean') S.clubSummaryOpen = f.clubSummaryOpen;
@@ -10562,7 +10575,7 @@ async function init() {
       if (_url.ra) S.rosterAge = _url.ra;
       if (_url.rg) S.rosterGrade = _url.rg;
       if (_url.rq) S.rosterSearch = _url.rq;
-      if (['p', 'r'].includes(_url.rp)) S.rosterSource = _url.rp;
+      if (['p', 'r', 'i'].includes(_url.rp)) S.rosterSource = _url.rp;
       syncRosterControls();
     }
     // ⚠️ VALIDATED, NOT TRUSTED. A hand-edited `to=banana` would otherwise set
@@ -10674,7 +10687,7 @@ async function init() {
       // Reset before applying, like every other key here: going BACK from a
       // searched link must not leave the search on.
       S.rosterSearch = (S.view === 'rosters' && u.rq) ? u.rq : '';
-      S.rosterSource = (S.view === 'rosters' && ['p', 'r'].includes(u.rp)) ? u.rp : 'all';
+      S.rosterSource = (S.view === 'rosters' && ['p', 'r', 'i'].includes(u.rp)) ? u.rp : 'all';
       syncRosterControls();
       resetTransferState();
       if (S.view === 'transfers') { applyTransferURL(u); syncTransferToggles(); }
