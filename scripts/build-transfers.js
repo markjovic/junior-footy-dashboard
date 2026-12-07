@@ -2,7 +2,7 @@
 // scripts/build-transfers.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'build-transfers v26 2026-11-27 practice-match-teams';
+const VERSION = 'build-transfers v27 2026-12-07 seeded-club-only-rows';
 
 //
 // Builds data/transfers.json: every player who has changed club, from two
@@ -245,6 +245,8 @@ function main() {
   const placed = new Set();           // `${sid}|${uuid}` already placed by a GAME
   const TEAM_NONE = '';               // the club's unassigned list
   let rosterPlayed = 0, rosterRegistered = 0, rosterConflicts = 0, rosterOutOfScope = 0;
+  let rosterInferred = 0, inferredSuperseded = 0, inferredNoComp = 0, inferredNoSeason = 0;
+  const anyRow = new Set();   // sid|uuid, every source — see rosterAdd
 
   // ── WHICH SEASONS GET A ROSTER ────────────────────────────────────────────
   // Per competition: the latest season that has been PLAYED, plus every
@@ -530,6 +532,12 @@ function main() {
     const key = `${sid}|${uuid}`;
     if (source === 'played') placed.add(key);
     else if (placed.has(key)) { rosterConflicts++; return; }
+    // ⚠️ AN INFERRED ROW NEVER COMPETES WITH A REAL ONE. `placed` only
+    // holds PLAYED rows, so without this a club-only row would sit beside the
+    // same player's REGISTERED row in the same season — one person twice, one
+    // of them a weaker claim about the same fact.
+    if (source === 'inferred' && anyRow.has(key)) { inferredSuperseded++; return; }
+    anyRow.add(key);
 
     if (!rosters.has(sid)) rosters.set(sid, new Map());
     const byClub = rosters.get(sid);
@@ -543,7 +551,8 @@ function main() {
     const rowAge = source === 'played' ? (age || ageFromTeam(team))
                                        : (ageFromTeam(team) || age || '');
     if (byUuid.has(uuid)) return;
-    const row = { u: uuid, n: name || null, a: rowAge, s: source === 'played' ? 'p' : 'r' };
+    const row = { u: uuid, n: name || null, a: rowAge,
+      s: source === 'played' ? 'p' : source === 'inferred' ? 'i' : 'r' };
     // Omitted rather than written as 0/null when unknown: 40,000 rows carrying
     // four empty fields is a quarter of the file saying nothing.
     if (stats && stats.gp) row.gp = stats.gp;
@@ -564,7 +573,9 @@ function main() {
       const tally = teamAges.get(ak);
       tally.set(rowAge, (tally.get(rowAge) || 0) + 1);
     }
-    if (source === 'played') rosterPlayed++; else rosterRegistered++;
+    if (source === 'played') rosterPlayed++;
+    else if (source === 'inferred') rosterInferred++;
+    else rosterRegistered++;
   }
   const gamesHistogram = new Map();   // games at the smaller club -> count
   const overlapHistogram = new Map(); // clean | interleaved | undated -> count
@@ -1109,6 +1120,94 @@ function main() {
     `${between.length} between-season, ${leads.length} lead)`);
   log(`  age corrected on ${ageMoved} row(s) by taking the LAST PLAYED season ` +
     `rather than the first in manifest order`);
+
+  // ── Seeded players: a club and no team ───────────────────────────────
+  //
+  // find-cross-sport.js seeds children who have NEVER played football here —
+  // found through the basketball repo — and the walk then stores a
+  // `lastInteractedOrganisation` for them. That is the club they most recently
+  // REGISTERED with, and for a profile with ZERO teams the season is
+  // determined: a registration for a season already played would have a team
+  // by now, and the following season does not exist yet. So it is the season
+  // currently open. docs/seed_players_design.md §3.4.
+  //
+  // ⚠️ THIS IS THE ONLY INFERRED DATA ON THE ROSTER, and it is marked `i`
+  // rather than `r` for exactly that reason. A REGISTERED row comes from a
+  // PlayHQ registration record naming a season; this one is deduced from the
+  // absence of teams. Both are true, one is weaker, and a reader must be able
+  // to tell them apart without reading this comment.
+  //
+  // ⚠️ NO AGE AND NO TEAM, EVER. The club has not graded its sides, so there
+  // is nothing to carry. Writing a guessed age would be inventing the one
+  // field a reader would most want to trust.
+  const SEED_PATH = path.join(ROOT, 'data', 'seed-players.json');
+  let seedTotal = 0;
+  if (fs.existsSync(SEED_PATH) && fs.existsSync(REG_PATH)) {
+    let seedFile = null;
+    try { seedFile = JSON.parse(fs.readFileSync(SEED_PATH, 'utf8')); }
+    catch (e) { console.error(`  ⚠️ seed-players.json unreadable: ${e.message}`); }
+    if (seedFile) {
+      const seeds = seedFile.players || [];
+      seedTotal = seeds.length;
+      const regS = JSON.parse(zlib.gunzipSync(fs.readFileSync(REG_PATH)).toString('utf8'));
+      const peopleS = regS.players || {};
+
+      // ⚠️ WHICH COMPETITION IS A CLUB IN? FROM teamClub, NOT FROM THE
+      // ROSTERS. v27's first cut read the rosters already built, which only
+      // hold seasons in the roster SCOPE — so a club whose played season was
+      // out of scope resolved to nothing and every one of its seeds was
+      // dropped as "club is in no competition we hold". teamClub is keyed
+      // `compName|team|age` by the results engine over every season we have,
+      // and is the canonical club mapping. Most recent season wins, so a club
+      // that changed league lands in the current one.
+      const clubComp = new Map();
+      for (const [k, club] of Object.entries(teamClub)) {
+        if (!club) continue;
+        const compName = String(k).split('|')[0];
+        if (!compName) continue;
+        const { comp, year } = splitSeason(compName);
+        if (!comp) continue;
+        const cur = clubComp.get(club);
+        if (!cur || String(year || '') > String(cur.year || '')) {
+          clubComp.set(club, { comp, year });
+        }
+      }
+      // The open season per competition: in scope, and no game lines.
+      const futureByComp = new Map();
+      for (const sid of (rosterSeasons || [])) {
+        if (hasLines(sid)) continue;
+        const m = byId.get(sid);
+        if (!m || !m.compName) continue;
+        futureByComp.set(splitSeason(m.compName).comp, sid);
+      }
+
+      for (const s of seeds) {
+        if (!s || !s.uuid) continue;
+        const rec = peopleS[s.uuid] || {};
+        // The walk's lastOrg is fresher than the seed file's own note.
+        const club = (rec.lastOrg && rec.lastOrg.id) || s.club || null;
+        if (!club) continue;
+        const cc = clubComp.get(club);
+        if (!cc) { inferredNoComp++; continue; }
+        const sid = futureByComp.get(cc.comp);
+        if (!sid) { inferredNoSeason++; continue; }
+        rosterAdd(sid, club, null, s.uuid, rec.name || s.name || null, '', 'inferred');
+      }
+    }
+  }
+  if (seedTotal) {
+    log('');
+    log('── seeded players (club known, no team) ──');
+    log(`  in data/seed-players.json          : ${seedTotal}`);
+    log(`  placed on a roster as INFERRED     : ${rosterInferred}`);
+    log(`  already had a row that season      : ${inferredSuperseded}  (the real one wins)`);
+    log(`  club is in no competition we hold  : ${inferredNoComp}`);
+    log(`  that competition has no open season: ${inferredNoSeason}`);
+    log('  ⚠️ These are DEDUCED, not read: lastInteractedOrganisation carries');
+    log('     no season, and the season is implied by the absence of any team.');
+    log('     They carry no age and no team because PlayHQ holds neither yet.');
+  }
+
 
   // ── Rosters: serialise and report ──────────────────────────────────────────
   // ⚠️ VERSION 2 MEANS THE ROWS CARRY gp, gl AND p. Without a version bump a
