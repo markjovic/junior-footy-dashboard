@@ -162,10 +162,17 @@ jobs:
           # ⚠️ A BLOCK SCALAR, NOT AN EXPRESSION WITH A NEWLINE IN IT. An
           # inline format() carrying a line break is not valid YAML and the
           # whole workflow fails to parse — caught locally, not by a run.
+          #
+          # ⚠️ CONE MODE OFF, SO INDIVIDUAL FILES CAN BE NAMED. Measured on
+          # run #8: the whole of `data` is 68 MB, of which the two files
+          # wanted are 55 MB and 60 MB is data/withdrawn-games — archived
+          # deletions this job has no use for. Cone mode only takes whole
+          # directories, so it took the lot. These patterns take the two.
           sparse-checkout: |
             ${{ github.event.inputs.index_dir || 'players/indexes' }}
-            data
-          sparse-checkout-cone-mode: true
+            data/team-index.json
+            data/sports-index.json
+          sparse-checkout-cone-mode: false
 
       - name: What the sparse checkout actually produced
         run: |
@@ -186,9 +193,15 @@ jobs:
           if [ -d stattrack/data ]; then
             echo "data/ is $(du -sh stattrack/data | cut -f1):"
             find stattrack/data -maxdepth 2 -type f -printf '%10s  %p\n' 2>/dev/null \
-              | sort -rn | head -30
+              | sort -rn | head -20
+            # The cone should hold these two and nothing else from data/.
+            extra=$(find stattrack/data -type f ! -name team-index.json ! -name sports-index.json | wc -l)
+            if [ "$extra" -gt 0 ]; then
+              echo "::warning::$extra file(s) in data/ beyond the two named — the"
+              echo "sparse patterns are pulling more than intended."
+            fi
           else
-            echo "::warning::stattrack/data is not present — the cone did not fetch it."
+            echo "::warning::stattrack/data is not present — the patterns did not fetch it."
           fi
 
       - name: Find
