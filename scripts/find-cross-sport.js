@@ -2,7 +2,7 @@
 // scripts/find-cross-sport.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'find-cross-sport v9 2026-12-07 budget-governs';
+const VERSION = 'find-cross-sport v10 2026-12-07 recheck-by-outcome';
 
 //
 // Finds football registrations for children football has never seen, using the
@@ -87,7 +87,31 @@ const REG_PATH = path.join(ROOT, 'data', 'registrations.json.gz');
 const LIMIT = Math.max(0, Number(process.env.CS_LIMIT || 0));
 // Default 300 min, inside the 6 h ceiling with room for checkout and commit.
 const TIME_BUDGET_MS = Math.max(1, Number(process.env.CS_TIME_BUDGET_MIN || 300)) * 60000;
+// ⚠️ ONE RECHECK CLOCK FOR EVERY OUTCOME RE-RUNS THE WHOLE SWEEP MONTHLY.
+// The pool was stamped 407,481 deep on 2026-12-07; at a flat 30 days all of
+// it falls due in early January and the weekly job grinds 11.5 hours of calls
+// again to re-ask people whose answer is not going to have changed.
+//
+// The outcomes are not equally likely to change:
+//
+//   none       a football profile with NO club. They could register tomorrow.
+//              This is the one worth asking again often.
+//   has-teams  already plays football somewhere — not a first-timer at all,
+//              and the walk covers them if they are ever in our data.
+//   no-profile nothing on the afl tenant. A spectator-namespace id or no
+//              football presence; it does not change month to month.
+//
+// Measured 2026-12-07 over the full sweep: 'none' was about 74% of answers,
+// 'has-teams' 19%, 'no-profile' 7%. Tiering turns a monthly 400k re-sweep
+// into a monthly ~300k one and a quarterly remainder.
 const RECHECK_DAYS = Math.max(1, Number(process.env.CS_RECHECK_DAYS || 30));
+const RECHECK_BY_OUTCOME = {
+  none: Math.max(1, Number(process.env.CS_RECHECK_NONE || RECHECK_DAYS)),
+  'has-teams': Math.max(1, Number(process.env.CS_RECHECK_HAS_TEAMS || 90)),
+  'no-profile': Math.max(1, Number(process.env.CS_RECHECK_NO_PROFILE || 180)),
+};
+const recheckFor = (outcome) =>
+  RECHECK_BY_OUTCOME[outcome] || RECHECK_DAYS;
 const POOL_SIZE = Math.max(1, Number(process.env.CS_POOL_SIZE || 8));
 const GAP_MS = Math.max(1, Number(process.env.CS_GAP_MS || 800));
 const MAX_CALLS = Math.max(1, Number(process.env.CS_MAX_CALLS || 300));
@@ -443,7 +467,7 @@ async function catchment() {
   }
 
   const checked = readChecked();
-  const cutoff = addDays(TODAY, -RECHECK_DAYS);
+  const dueCounts = new Map();
   const candidates = [];
   let skippedRecent = 0;
   for (const u of all.keys()) {
@@ -451,7 +475,14 @@ async function catchment() {
     const c = checked[u];
     // A HIT is never re-probed here — the walk owns them once they are seeded.
     if (c && c.outcome === 'registered') continue;
-    if (c && c.at && c.at.slice(0, 10) > cutoff) { skippedRecent++; continue; }
+    if (c && c.at) {
+      const cutoff = addDays(TODAY, -recheckFor(c.outcome));
+      if (c.at.slice(0, 10) > cutoff) {
+        skippedRecent++;
+        dueCounts.set(c.outcome || '(none)', (dueCounts.get(c.outcome || '(none)') || 0) + 1);
+        continue;
+      }
+    }
     candidates.push(u);
   }
   // Oldest first, never-checked first, so a capped run makes progress rather
@@ -496,7 +527,13 @@ async function catchment() {
   }
 
   const plan = LIMIT ? candidates.slice(0, LIMIT) : candidates;
-  log(`  checked within ${RECHECK_DAYS}d, skipped : ${skippedRecent}`);
+  log(`  not yet due for a recheck   : ${skippedRecent}` +
+    (dueCounts.size ? '  [' + [...dueCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([o, n]) => `${o} ${n}`).join(', ') + ']' : ''));
+  log(`  recheck clocks              : none ${RECHECK_BY_OUTCOME.none}d, ` +
+    `has-teams ${RECHECK_BY_OUTCOME['has-teams']}d, ` +
+    `no-profile ${RECHECK_BY_OUTCOME['no-profile']}d`);
   log(`  probing this run            : ${plan.length} of ${candidates.length} due`);
   const perMin = (60000 / GAP_MS) * POOL_SIZE;
   const mins = perMin ? plan.length / perMin : 0;
