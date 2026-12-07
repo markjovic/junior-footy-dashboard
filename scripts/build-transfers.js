@@ -2,7 +2,7 @@
 // scripts/build-transfers.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'build-transfers v29 2026-12-07 new-to-football-counts';
+const VERSION = 'build-transfers v30 2026-12-07 basketball-on-the-row';
 
 //
 // Builds data/transfers.json: every player who has changed club, from two
@@ -521,7 +521,7 @@ function main() {
       host: played, why: 'permit' };
   };
 
-  function rosterAdd(sid, club, team, uuid, name, age, source, stats) {
+  function rosterAdd(sid, club, team, uuid, name, age, source, stats, bball) {
     if (!sid || !club || !uuid) return;
     // Before placed.add, so a season outside the scope leaves no trace at all
     // rather than a conflict marker nothing will ever read. It cannot suppress
@@ -557,6 +557,11 @@ function main() {
     // four empty fields is a quarter of the file saying nothing.
     if (stats && stats.gp) row.gp = stats.gp;
     if (stats && stats.goals) row.gl = stats.goals;
+    // ⚠️ `b`, NOT `gp`/`gl`. Those two mean FOOTBALL games and goals on
+    // every other row in this file. Writing basketball totals into them
+    // would make a cross-sport number indistinguishable from a football one
+    // in the single place a reader would never think to check.
+    if (bball && typeof bball === 'object') row.b = bball;
     if (source !== 'played') {
       const lp = lastPlayed.get(uuid);
       if (lp) {
@@ -1207,7 +1212,7 @@ function main() {
         // source; if a team ever appears, the real age wins by that rule.
         if (s.likelyAge) seedWithAge++;
         rosterAdd(sid, club, null, s.uuid, rec.name || s.name || null,
-          s.likelyAge || '', 'inferred');
+          s.likelyAge || '', 'inferred', null, s.bball || null);
         const mm = byId.get(sid);
         const cn = clubLabel(club);
         if (mm && mm.compName && cn) {

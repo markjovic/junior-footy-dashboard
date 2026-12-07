@@ -2,7 +2,7 @@
 // scripts/find-cross-sport.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'find-cross-sport v11 2026-12-07 likely-age';
+const VERSION = 'find-cross-sport v12 2026-12-07 carry-the-basketball';
 
 //
 // Finds football registrations for children football has never seen, using the
@@ -82,6 +82,35 @@ const SPARSE = /^(1|true|yes)$/i.test(process.env.CS_SPARSE || '');
 //
 // Absent, seeds are written with no age and the roster shows none, which is
 // exactly what it does today. Nothing breaks without it.
+// ⚠️ WHAT THE SHARD ALREADY HOLDS, CARRIED ACROSS. These children are
+// invisible to football — no games, no team, no age — so a roster row for
+// them would otherwise be a name and nothing else. The basketball record
+// costs nothing to carry: it is already parsed to get the uuid.
+//
+//   gender   "Boys" / "Girls" — narrows which side they would play in
+//   gp, pts  career basketball totals, so "established junior" is visible
+//   seasons  how many seasons of history — one season is a beginner
+//
+// ⚠️ IT IS BASKETBALL AND MUST READ AS BASKETBALL EVERYWHERE IT IS SHOWN.
+// The roster already has gp and gl meaning FOOTBALL games and goals; putting
+// basketball numbers in those fields would state something false in the one
+// place a reader would not think to question.
+function basketballOf(v) {
+  if (!v || typeof v !== 'object') return null;
+  const b = {};
+  const g = String(v.gender || '').trim();
+  if (g) b.gender = g;
+  const bb = (v.sports && (v.sports.Basketball || v.sports.basketball)) || null;
+  if (bb && Number(bb.gp)) b.gp = Number(bb.gp);
+  if (bb && Number(bb.pts)) b.pts = Number(bb.pts);
+  const h = v.history;
+  if (h && typeof h === 'object' && !Array.isArray(h)) {
+    const n = Object.keys(h).length;
+    if (n) b.seasons = n;
+  }
+  return Object.keys(b).length ? b : null;
+}
+
 const AGE_MAP_PATH = String(process.env.CS_AGE_MAP || '').trim();
 const AGE_RE = /\bU\s?(\d{1,2})\b/i;
 function readAgeMap() {
@@ -642,7 +671,8 @@ async function catchment() {
     byClub.set(nm, (byClub.get(nm) || 0) + 1);
     checked[uuid] = { at, outcome: 'registered', club: lio.id };
     hits.push({ uuid, club: lio.id, clubName: nm, known: !!clubName(lio.id),
-      likelyAge: (ageMap && ageMap.get(uuid)) || null });
+      likelyAge: (ageMap && ageMap.get(uuid)) || null,
+      bball: basketballOf(all.get(uuid)) });
   });
 
   log('');
@@ -672,6 +702,12 @@ async function catchment() {
     const withAge = hits.filter(h => h.likelyAge).length;
     if (ageMap) {
       log(`  likely age from basketball   : ${withAge} of ${hits.length} hit(s)`);
+    }
+    {
+      const withBb = hits.filter(h => h.bball).length;
+      const withGp = hits.filter(h => h.bball && h.bball.gp).length;
+      log(`  basketball record carried    : ${withBb} of ${hits.length} hit(s), ` +
+        `${withGp} with a games total`);
     }
     log('');
     log('  by club:');
@@ -708,6 +744,7 @@ async function catchment() {
     // ⚠️ NAMED `likelyAge`, NOT `age`. Anything reading this file has to see
     // in the key that it is an estimate from another sport.
     if (h.likelyAge) e.likelyAge = h.likelyAge;
+    if (h.bball) e.bball = h.bball;
     seeds.push(e);
     added++;
   }
