@@ -765,6 +765,7 @@ body{overflow-x:hidden}
 .rv-src-p{background:rgba(34,197,94,.12);border:1px solid rgba(34,197,94,.3);color:#22c55e}
 .rv-src-r{background:rgba(240,192,64,.12);border:1px solid rgba(240,192,64,.3);color:var(--gold)}
 .rv-src-i{background:rgba(168,85,247,.12);border:1px solid rgba(168,85,247,.32);color:#a855f7}
+.rv-age-guess{color:#a855f7;border-bottom:1px dotted rgba(168,85,247,.5);cursor:help}
 .rv-det{font-family:'DM Mono',monospace;font-size:10px;color:var(--tx2);flex:0 1 auto;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rv-where{font-family:'DM Mono',monospace;font-size:10px;color:var(--tx3);flex:1 1 200px;
@@ -828,7 +829,7 @@ body{overflow-x:hidden}
 <div id="toast-host"></div>
 <header class="hdr">
   <div class="logo">Local Footy <span>Dashboard</span></div>
-  <span class="hdr-meta" style="font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:var(--gold);background:rgba(240,192,64,0.1);border:1px solid rgba(240,192,64,0.25);border-radius:4px;padding:2px 8px">v1.43</span>
+  <span class="hdr-meta" style="font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:var(--gold);background:rgba(240,192,64,0.1);border:1px solid rgba(240,192,64,0.25);border-radius:4px;padding:2px 8px">v1.44</span>
   <span id="dev-badge" style="display:none;font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:#f97316;background:rgba(249,115,22,0.1);border:1px solid rgba(249,115,22,0.3);border-radius:4px;padding:2px 8px">DEV MODE</span>
   <button class="hdr-btn" id="filter-toggle" onclick="toggleSidebar()" style="display:none">⊟ Filters</button>
   <span class="fv-switch" id="view-switch" style="display:none">
@@ -1343,7 +1344,7 @@ body{overflow-x:hidden}
       <div style="display:flex;flex-direction:column;gap:10px">
         <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;padding:6px 10px;background:var(--s2);border-radius:var(--r)">
           <span style="color:var(--tx3);font-family:'DM Mono',monospace;letter-spacing:0.5px">VERSION</span>
-          <span style="color:var(--gold);font-family:'DM Mono',monospace;font-weight:500">v1.43</span>
+          <span style="color:var(--gold);font-family:'DM Mono',monospace;font-weight:500">v1.44</span>
         </div>
 
 
@@ -4462,7 +4463,16 @@ function rvRowHTML(row, sid, where, clubId) {
     `<span class="rv-car">${tvEsc(car)}</span>` +
     (where ? `<span class="rv-where">${tvEsc(where)}</span>` : '') +
     '<span class="rv-right">' +
-      `<span class="rv-age">${tvEsc(row.a || '')}</span>` + rvSrcTag(row.s) +
+      // ⚠️ AN ESTIMATED AGE IS MARKED, NOT PRINTED PLAIN. A CLUB ONLY row's
+      // age comes from the player's BASKETBALL grade — the youngest they
+      // played, which is their own age group or an upper bound, because a
+      // junior may play up but never down. Rendering it in the same span as a
+      // real age would turn a cross-sport estimate into a stated fact.
+      (row.a
+        ? (row.s === 'i'
+            ? `<span class="rv-age rv-age-guess" title="Estimated from this player\u2019s basketball grade \u2014 the youngest they played, which is their own age group or higher. Football has no age for them yet.">${tvEsc(row.a)}?</span>`
+            : `<span class="rv-age">${tvEsc(row.a)}</span>`)
+        : '') + rvSrcTag(row.s) +
     '</span>' +
     '</div>';
 }
@@ -9492,6 +9502,19 @@ const HELP = [
       that was actually played wins.<br><br><b>No team yet</b> is the normal
       state of a new registration: the club has signed the player and has not
       graded them. They are listed under the club rather than hidden.<br><br>
+      <b>CLUB ONLY</b> is a third kind and it is <b>DEDUCED, not read</b>.
+      These are children football has never seen — found through the
+      basketball repo, which shares PlayHQ's person id. PlayHQ lists the club
+      they most recently registered with and no team anywhere, and a
+      registration for a season already played would have a team by now, so
+      the registration is for the season now open. That is the whole of the
+      evidence: a club, and the absence of a team.<br><br>
+      They carry no team, because the club has not picked its sides. Where an
+      age is shown it ends in a <b>?</b> and is estimated from the player's
+      BASKETBALL grade — the youngest they played, which is their own age
+      group or an upper bound on it, since a junior may play up but never
+      down. It is not football's view of their age and it may be a year out.
+      Use the CLUB ONLY button to see them on their own.<br><br>
       The search box looks across every season and club, not just the one on
       screen. Registrations are refreshed by an overnight sweep, so a signature
       shows up the following day; the date the file was built is on screen.` },
