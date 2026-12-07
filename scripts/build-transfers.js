@@ -2,7 +2,7 @@
 // scripts/build-transfers.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'build-transfers v27 2026-12-07 seeded-club-only-rows';
+const VERSION = 'build-transfers v28 2026-12-07 likely-age-on-seeds';
 
 //
 // Builds data/transfers.json: every player who has changed club, from two
@@ -1141,7 +1141,7 @@ function main() {
   // is nothing to carry. Writing a guessed age would be inventing the one
   // field a reader would most want to trust.
   const SEED_PATH = path.join(ROOT, 'data', 'seed-players.json');
-  let seedTotal = 0;
+  let seedTotal = 0, seedWithAge = 0;
   if (fs.existsSync(SEED_PATH) && fs.existsSync(REG_PATH)) {
     let seedFile = null;
     try { seedFile = JSON.parse(fs.readFileSync(SEED_PATH, 'utf8')); }
@@ -1191,7 +1191,18 @@ function main() {
         if (!cc) { inferredNoComp++; continue; }
         const sid = futureByComp.get(cc.comp);
         if (!sid) { inferredNoSeason++; continue; }
-        rosterAdd(sid, club, null, s.uuid, rec.name || s.name || null, '', 'inferred');
+        // ⚠️ likelyAge IS FROM BASKETBALL AND IS AN UPPER BOUND. A junior may
+        // play UP an age group but never down, so the youngest grade they
+        // appeared in is their own or higher. It goes on the row because an
+        // age group is the first thing anyone filters a roster by, and the
+        // row is already marked CLUB ONLY — the whole row is an estimate.
+        //
+        // ⚠️ IT MUST NOT BEAT A REAL AGE. rosterAdd prefers the team name for
+        // a non-played row and there is no team here, so this is the only
+        // source; if a team ever appears, the real age wins by that rule.
+        if (s.likelyAge) seedWithAge++;
+        rosterAdd(sid, club, null, s.uuid, rec.name || s.name || null,
+          s.likelyAge || '', 'inferred');
       }
     }
   }
@@ -1200,6 +1211,7 @@ function main() {
     log('── seeded players (club known, no team) ──');
     log(`  in data/seed-players.json          : ${seedTotal}`);
     log(`  placed on a roster as INFERRED     : ${rosterInferred}`);
+    log(`  carrying a likely age from bball   : ${seedWithAge}`);
     log(`  already had a row that season      : ${inferredSuperseded}  (the real one wins)`);
     log(`  club is in no competition we hold  : ${inferredNoComp}`);
     log(`  that competition has no open season: ${inferredNoSeason}`);

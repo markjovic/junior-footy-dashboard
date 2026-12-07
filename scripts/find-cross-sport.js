@@ -2,7 +2,7 @@
 // scripts/find-cross-sport.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'find-cross-sport v10 2026-12-07 recheck-by-outcome';
+const VERSION = 'find-cross-sport v11 2026-12-07 likely-age';
 
 //
 // Finds football registrations for children football has never seen, using the
@@ -65,6 +65,45 @@ const INDEX_DIR = String(process.env.CS_INDEX_DIR || 'players/indexes');
 // diagnoses, opposite fixes — and the tree walk below would otherwise report
 // an almost-empty working copy as "the wrong repository".
 const SPARSE = /^(1|true|yes)$/i.test(process.env.CS_SPARSE || '');
+// ⚠️ A LIKELY AGE, AND WHY THE YOUNGEST ONE. In junior basketball a player
+// may play UP an age group but never DOWN, so the youngest grade they
+// appeared in during their most recent season is their own age group, or an
+// upper bound on it if they only ever played up. It is the best estimate
+// available and it is an ESTIMATE — it is written as `likelyAge` and the
+// roster marks the row CLUB ONLY, never as a known age.
+//
+// ⚠️ THE SHARD DOES NOT CARRY IT. players/indexes holds
+// {seasonId: [teamId]} and no names, so the age needs a lookup keyed by uuid
+// or by team id. CS_AGE_MAP points at a JSON file inside the stattrack
+// checkout in one of two shapes, both accepted:
+//
+//    { "<uuid>": "U12" }                 ← simplest, already reduced
+//    { "<uuid>": { "age": "U12" } }
+//
+// Absent, seeds are written with no age and the roster shows none, which is
+// exactly what it does today. Nothing breaks without it.
+const AGE_MAP_PATH = String(process.env.CS_AGE_MAP || '').trim();
+const AGE_RE = /\bU\s?(\d{1,2})\b/i;
+function readAgeMap() {
+  if (!AGE_MAP_PATH) return null;
+  const f = path.join(STATTRACK, AGE_MAP_PATH);
+  if (!fs.existsSync(f)) {
+    log(`  \u26a0\ufe0f CS_AGE_MAP ${AGE_MAP_PATH} is not in the checkout — seeds will have`);
+    log('     no age. Widen the sparse cone or correct the path.');
+    return null;
+  }
+  let j;
+  try { j = JSON.parse(fs.readFileSync(f, 'utf8')); }
+  catch (e) { log(`  \u26a0\ufe0f ${AGE_MAP_PATH}: ${e.message} — seeds will have no age.`); return null; }
+  const m = new Map();
+  for (const [u, v] of Object.entries(j || {})) {
+    const raw = typeof v === 'string' ? v : (v && (v.age || v.likelyAge || v.grade));
+    const hit = AGE_RE.exec(String(raw || ''));
+    if (hit) m.set(u, 'U' + hit[1]);
+  }
+  log(`  age map ${AGE_MAP_PATH}: ${m.size} uuid(s) with a usable age of ${Object.keys(j || {}).length} entries`);
+  return m;
+}
 const SEED_PATH = path.join(ROOT, 'data', 'seed-players.json');
 const CHECKED_PATH = path.join(ROOT, 'data', 'cross-sport-checked.json.gz');
 const REG_PATH = path.join(ROOT, 'data', 'registrations.json.gz');
@@ -555,6 +594,7 @@ async function catchment() {
   log(`  pool caps per session: ${pool.describe().caps.join(', ')}`);
 
   const hits = [];
+  const ageMap = readAgeMap();
   let noProfile = 0, noFootball = 0, hasTeams = 0, errored = 0, registered = 0;
   const byClub = new Map();
   const errorSamples = [];
@@ -601,7 +641,8 @@ async function catchment() {
     const nm = clubName(lio.id) || lio.name || lio.id;
     byClub.set(nm, (byClub.get(nm) || 0) + 1);
     checked[uuid] = { at, outcome: 'registered', club: lio.id };
-    hits.push({ uuid, club: lio.id, clubName: nm, known: !!clubName(lio.id) });
+    hits.push({ uuid, club: lio.id, clubName: nm, known: !!clubName(lio.id),
+      likelyAge: (ageMap && ageMap.get(uuid)) || null });
   });
 
   log('');
@@ -628,6 +669,10 @@ async function catchment() {
   for (const s of errorSamples) log(`    ${s}`);
 
   if (registered) {
+    const withAge = hits.filter(h => h.likelyAge).length;
+    if (ageMap) {
+      log(`  likely age from basketball   : ${withAge} of ${hits.length} hit(s)`);
+    }
     log('');
     log('  by club:');
     for (const [c, n] of [...byClub.entries()].sort((a, b) => b[1] - a[1])) {
@@ -657,9 +702,13 @@ async function catchment() {
   let added = 0;
   for (const h of (SEED_UNTRACKED ? hits : hits.filter(x => x.known))) {
     if (have.has(h.uuid)) continue;
-    seeds.push({ uuid: h.uuid, club: h.club, clubName: h.clubName,
+    const e = { uuid: h.uuid, club: h.club, clubName: h.clubName,
       note: 'found via stattrack — 0 teams, lastInteractedOrganisation',
-      added: TODAY });
+      added: TODAY };
+    // ⚠️ NAMED `likelyAge`, NOT `age`. Anything reading this file has to see
+    // in the key that it is an estimate from another sport.
+    if (h.likelyAge) e.likelyAge = h.likelyAge;
+    seeds.push(e);
     added++;
   }
   fs.mkdirSync(path.dirname(SEED_PATH), { recursive: true });
