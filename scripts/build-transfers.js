@@ -2,7 +2,7 @@
 // scripts/build-transfers.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'build-transfers v28 2026-12-07 likely-age-on-seeds';
+const VERSION = 'build-transfers v29 2026-12-07 new-to-football-counts';
 
 //
 // Builds data/transfers.json: every player who has changed club, from two
@@ -1142,6 +1142,11 @@ function main() {
   // field a reader would most want to trust.
   const SEED_PATH = path.join(ROOT, 'data', 'seed-players.json');
   let seedTotal = 0, seedWithAge = 0;
+  // ⚠️ KEYED `compName|clubName`, SO THE VIEW CAN MATCH THE SELECTED
+  // SEASON. permitAway is keyed by club name alone and is therefore the
+  // same number whatever season is on screen; these are all for the open
+  // season, and a 2026 view must show none of them rather than all.
+  const newToFootball = new Map();
   if (fs.existsSync(SEED_PATH) && fs.existsSync(REG_PATH)) {
     let seedFile = null;
     try { seedFile = JSON.parse(fs.readFileSync(SEED_PATH, 'utf8')); }
@@ -1203,6 +1208,12 @@ function main() {
         if (s.likelyAge) seedWithAge++;
         rosterAdd(sid, club, null, s.uuid, rec.name || s.name || null,
           s.likelyAge || '', 'inferred');
+        const mm = byId.get(sid);
+        const cn = clubLabel(club);
+        if (mm && mm.compName && cn) {
+          const k = `${mm.compName}|${cn}`;
+          newToFootball.set(k, (newToFootball.get(k) || 0) + 1);
+        }
       }
     }
   }
@@ -1212,6 +1223,7 @@ function main() {
     log(`  in data/seed-players.json          : ${seedTotal}`);
     log(`  placed on a roster as INFERRED     : ${rosterInferred}`);
     log(`  carrying a likely age from bball   : ${seedWithAge}`);
+    log(`  clubs gaining a new-to-football    : ${newToFootball.size}`);
     log(`  already had a row that season      : ${inferredSuperseded}  (the real one wins)`);
     log(`  club is in no competition we hold  : ${inferredNoComp}`);
     log(`  that competition has no open season: ${inferredNoSeason}`);
@@ -1219,6 +1231,21 @@ function main() {
     log('     no season, and the season is implied by the absence of any team.');
     log('     They carry no age and no team because PlayHQ holds neither yet.');
   }
+
+  // ⚠️ NEVER FOLDED INTO IN OR NET. A transfer IN is a player who left
+  // another club; these have no previous football club at all. Adding them
+  // to IN would mix "gained from a rival" with "new to the sport" and make
+  // NET answer neither question — the same class of error the permit work
+  // existed to remove. Its own column, excluded from NET, stated in ? About.
+  out.newToFootball = Object.fromEntries([...newToFootball.entries()].sort((a, b) => b[1] - a[1]));
+  // ⚠️ ASSIGNED HERE, NOT BESIDE out.permitAway. It was, and `const
+  // newToFootball` is declared 50 lines further down — a TDZ ReferenceError
+  // that killed the run on the first fixture. `node --check` passes it, and
+  // the stale transfers.json from the previous run made the output look
+  // merely empty rather than fatal. This is the THIRD time in this file that
+  // a counter has been published before the pass that fills it; the rule is
+  // the same every time: assign where the data exists, not where its
+  // neighbours are.
 
 
   // ── Rosters: serialise and report ──────────────────────────────────────────
