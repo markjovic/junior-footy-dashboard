@@ -2,7 +2,7 @@
 // scripts/find-cross-sport.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'find-cross-sport v12 2026-12-07 carry-the-basketball';
+const VERSION = 'find-cross-sport v14 2026-12-08 resolve-season-and-team';
 
 //
 // Finds football registrations for children football has never seen, using the
@@ -109,6 +109,111 @@ function basketballOf(v) {
     if (n) b.seasons = n;
   }
   return Object.keys(b).length ? b : null;
+}
+
+// ── RESOLVING THE IDS ───────────────────────────────────────────
+// `history` is {seasonId: [teamId]} and carries no names, so the season
+// label, the team name and the age all come from the same two files:
+// data/team-index.json (50 MB) and data/sports-index.json (4.6 MB).
+//
+// ⚠️ THEIR SHAPES ARE NOT KNOWN TO THIS SCRIPT. Every previous guess about
+// this repo's layout has cost a dispatch, so both loaders accept several
+// plausible shapes AND print one real entry. If nothing resolves, the sample
+// in the log says why on the first run rather than the third.
+//
+// ⚠️ MEMORY. 50 MB of JSON parses to several hundred MB. Only the two
+// fields needed are kept and the parsed object is dropped immediately, so
+// what survives is a Map of short strings.
+const TEAM_INDEX = String(process.env.CS_TEAM_INDEX || 'data/team-index.json');
+const SEASON_INDEX = String(process.env.CS_SEASON_INDEX || 'data/sports-index.json');
+const AGE_RE2 = /\bU\s?(\d{1,2})\b/i;
+
+function sampleOf(obj, n) {
+  const out = [];
+  if (!obj || typeof obj !== 'object') return out;
+  const ents = Array.isArray(obj) ? obj.entries() : Object.entries(obj);
+  for (const [k, v] of ents) {
+    out.push(`${k}: ${JSON.stringify(v).slice(0, 220)}`);
+    if (out.length >= n) break;
+  }
+  return out;
+}
+
+// teamId -> { n: name, a: 'U13' }
+function loadTeams() {
+  const f = path.join(STATTRACK, TEAM_INDEX);
+  if (!fs.existsSync(f)) { log(`  team index ${TEAM_INDEX}: NOT in the checkout`); return null; }
+  let j;
+  try { j = JSON.parse(fs.readFileSync(f, 'utf8')); }
+  catch (e) { log(`  \u26a0\ufe0f ${TEAM_INDEX}: ${e.message}`); return null; }
+  const root = (j && !Array.isArray(j) && (j.teams || j.index)) || j;
+  log(`  team index sample — ${sampleOf(root, 1).join('') || '(empty)'}`);
+  const m = new Map();
+  const put = (id, v) => {
+    if (!id) return;
+    const name = typeof v === 'string' ? v : (v && (v.name || v.teamName || v.n));
+    if (!name) return;
+    const hit = AGE_RE2.exec(String(name));
+    m.set(String(id), { n: String(name), a: hit ? 'U' + hit[1] : '' });
+  };
+  if (Array.isArray(root)) for (const x of root) put(x && (x.id || x.teamId), x);
+  else if (root && typeof root === 'object') for (const [k, v] of Object.entries(root)) put(k, v);
+  const withAge = [...m.values()].filter(x => x.a).length;
+  log(`  team index: ${m.size} team(s), ${withAge} with an age in the name`);
+  return m.size ? m : null;
+}
+
+// seasonId -> { n: name, d: a sortable date or year }
+function loadSeasons() {
+  const f = path.join(STATTRACK, SEASON_INDEX);
+  if (!fs.existsSync(f)) { log(`  season index ${SEASON_INDEX}: NOT in the checkout`); return null; }
+  let j;
+  try { j = JSON.parse(fs.readFileSync(f, 'utf8')); }
+  catch (e) { log(`  \u26a0\ufe0f ${SEASON_INDEX}: ${e.message}`); return null; }
+  const root = (j && !Array.isArray(j) && (j.seasons || j.index)) || j;
+  log(`  season index sample — ${sampleOf(root, 1).join('') || '(empty)'}`);
+  const m = new Map();
+  const put = (id, v) => {
+    if (!id || !v || typeof v !== 'object') return;
+    const name = v.name || v.seasonName || v.n || '';
+    const d = v.startDate || v.start || v.endDate || v.date || v.year || '';
+    if (!name && !d) return;
+    m.set(String(id), { n: String(name), d: String(d) });
+  };
+  if (Array.isArray(root)) for (const x of root) put(x && (x.id || x.seasonId), x);
+  else if (root && typeof root === 'object') for (const [k, v] of Object.entries(root)) put(k, v);
+  log(`  season index: ${m.size} season(s)`);
+  return m.size ? m : null;
+}
+
+// ⚠️ THE YOUNGEST GRADE OF THE MOST RECENT SEASON. A junior may play UP an
+// age group but never DOWN, so the youngest grade they appeared in is their
+// own age group or an upper bound on it. Taken from the LATEST season only:
+// an age from three years ago is worse than none.
+function basketballDetail(v, teams, seasons) {
+  const h = v && v.history;
+  if (!h || typeof h !== 'object' || Array.isArray(h)) return null;
+  let best = null;
+  for (const sid of Object.keys(h)) {
+    const s = seasons && seasons.get(sid);
+    const key = (s && s.d) || (s && s.n) || sid;
+    if (!best || String(key) > String(best.key)) best = { sid, key, s };
+  }
+  if (!best) return null;
+  const ids = Array.isArray(h[best.sid]) ? h[best.sid] : [];
+  let age = '', lowest = 99, names = [];
+  for (const tid of ids) {
+    const t = teams && teams.get(String(tid));
+    if (!t) continue;
+    if (t.n) names.push(t.n);
+    const num = t.a ? Number(t.a.slice(1)) : 0;
+    if (num && num < lowest) { lowest = num; age = t.a; }
+  }
+  const out = {};
+  if (age) out.age = age;
+  if (best.s && best.s.n) out.season = best.s.n;
+  if (names.length) out.team = names[0];
+  return Object.keys(out).length ? out : null;
 }
 
 const AGE_MAP_PATH = String(process.env.CS_AGE_MAP || '').trim();
@@ -471,6 +576,32 @@ async function catchment() {
   }
   if (!shown) log('  (none of the sampled uuids is known to football)');
 
+  // ⚠️ THE SHARD VALUES ARE NOT UNIFORM. Run #8's second sample held only
+  // `name` and `history` — no gender, no sports, no uuid field. Everything
+  // carried onto a CLUB ONLY row comes from those fields, so a player
+  // missing them shows a blank BBALL line. How many is a fact worth having
+  // BEFORE looking at the page and reading blanks as a bug.
+  let hasGender = 0, hasSports = 0, hasHistory = 0, hasNothing = 0;
+  for (const v of all.values()) {
+    const g = v && v.gender;
+    const sp = v && v.sports && (v.sports.Basketball || v.sports.basketball);
+    const h = v && v.history && typeof v.history === 'object';
+    if (g) hasGender++;
+    if (sp) hasSports++;
+    if (h) hasHistory++;
+    if (!g && !sp && !h) hasNothing++;
+  }
+  const pc = (n) => all.size ? (n / all.size * 100).toFixed(1) + '%' : '0%';
+  log('');
+  log('── what the shard actually carries ──');
+  log(`  values in total    : ${all.size}`);
+  log(`  with gender        : ${hasGender}  (${pc(hasGender)})`);
+  log(`  with basketball    : ${hasSports}  (${pc(hasSports)})`);
+  log(`  with history       : ${hasHistory}  (${pc(hasHistory)})`);
+  log(`  with none of those : ${hasNothing}  (${pc(hasNothing)})`);
+  log('  A CLUB ONLY row shows a BBALL line only where gender or basketball');
+  log('  totals exist. Blanks on the page are this, not a fault.');
+
   const FLOOR = Math.max(1, Number(process.env.CS_LABEL_FLOOR || 200));
   const st = labelStats(all, known, FIELDS, FLOOR);
   const { inBoth, inAll, bothN, allN, noLabel, base } = st;
@@ -624,6 +755,16 @@ async function catchment() {
 
   const hits = [];
   const ageMap = readAgeMap();
+  log('');
+  log('── resolving ids to names ──');
+  const teamIdx = loadTeams();
+  const seasonIdx = loadSeasons();
+  if (!teamIdx && !seasonIdx) {
+    log('  ⚠️ NEITHER INDEX LOADED. Seeds will carry career totals only, no');
+    log('     age, season or team. Read the samples above before assuming the');
+    log('     data is absent — it is more likely the shape is not one of the');
+    log('     ones accepted.');
+  }
   let noProfile = 0, noFootball = 0, hasTeams = 0, errored = 0, registered = 0;
   const byClub = new Map();
   const errorSamples = [];
@@ -672,7 +813,8 @@ async function catchment() {
     checked[uuid] = { at, outcome: 'registered', club: lio.id };
     hits.push({ uuid, club: lio.id, clubName: nm, known: !!clubName(lio.id),
       likelyAge: (ageMap && ageMap.get(uuid)) || null,
-      bball: basketballOf(all.get(uuid)) });
+      bball: basketballOf(all.get(uuid)),
+      detail: basketballDetail(all.get(uuid), teamIdx, seasonIdx) });
   });
 
   log('');
@@ -708,6 +850,10 @@ async function catchment() {
       const withGp = hits.filter(h => h.bball && h.bball.gp).length;
       log(`  basketball record carried    : ${withBb} of ${hits.length} hit(s), ` +
         `${withGp} with a games total`);
+      const wAge = hits.filter(h => h.detail && h.detail.age).length;
+      const wSeason = hits.filter(h => h.detail && h.detail.season).length;
+      const wTeam = hits.filter(h => h.detail && h.detail.team).length;
+      log(`  resolved from the indexes    : ${wAge} age, ${wSeason} season, ${wTeam} team`);
     }
     log('');
     log('  by club:');
@@ -743,7 +889,13 @@ async function catchment() {
       added: TODAY };
     // ⚠️ NAMED `likelyAge`, NOT `age`. Anything reading this file has to see
     // in the key that it is an estimate from another sport.
-    if (h.likelyAge) e.likelyAge = h.likelyAge;
+    // ⚠️ THE RESOLVED AGE WINS over CS_AGE_MAP: it is computed from this
+    // player's own most recent season rather than read from a file that may
+    // have been built at any time.
+    const d = h.detail || {};
+    if (d.age || h.likelyAge) e.likelyAge = d.age || h.likelyAge;
+    if (d.season) e.bbSeason = d.season;
+    if (d.team) e.bbTeam = d.team;
     if (h.bball) e.bball = h.bball;
     seeds.push(e);
     added++;

@@ -2,7 +2,7 @@
 // scripts/build-transfers.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'build-transfers v30 2026-12-07 basketball-on-the-row';
+const VERSION = 'build-transfers v31 2026-12-08 bball-season-and-team';
 
 //
 // Builds data/transfers.json: every player who has changed club, from two
@@ -1211,8 +1211,15 @@ function main() {
         // a non-played row and there is no team here, so this is the only
         // source; if a team ever appears, the real age wins by that rule.
         if (s.likelyAge) seedWithAge++;
+        // The season label and team name live beside the totals, so the row
+        // can say WHICH basketball season the age came from rather than
+        // leaving the reader to assume it is current.
+        const bb = s.bball ? { ...s.bball } : {};
+        if (s.bbSeason) bb.season = s.bbSeason;
+        if (s.bbTeam) bb.team = s.bbTeam;
         rosterAdd(sid, club, null, s.uuid, rec.name || s.name || null,
-          s.likelyAge || '', 'inferred', null, s.bball || null);
+          s.likelyAge || '', 'inferred', null,
+          Object.keys(bb).length ? bb : null);
         const mm = byId.get(sid);
         const cn = clubLabel(club);
         if (mm && mm.compName && cn) {
