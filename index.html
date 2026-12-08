@@ -824,6 +824,8 @@ body{overflow-x:hidden}
   .tvs-tbl th:nth-child(6),.tvs-tbl td:nth-child(6){display:none}
   .tvs-tbl td:first-child{word-break:break-word}
 }
+.tv-tag.tv-new{background:rgba(168,85,247,.14);border:1px solid rgba(168,85,247,.34);color:#a855f7}
+.tv-newcount{color:#a855f7}
 </style>
 </head>
 <body>
@@ -833,7 +835,7 @@ body{overflow-x:hidden}
 <div id="toast-host"></div>
 <header class="hdr">
   <div class="logo">Local Footy <span>Dashboard</span></div>
-  <span class="hdr-meta" style="font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:var(--gold);background:rgba(240,192,64,0.1);border:1px solid rgba(240,192,64,0.25);border-radius:4px;padding:2px 8px">v1.49</span>
+  <span class="hdr-meta" style="font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:var(--gold);background:rgba(240,192,64,0.1);border:1px solid rgba(240,192,64,0.25);border-radius:4px;padding:2px 8px">v1.50</span>
   <span id="dev-badge" style="display:none;font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:#f97316;background:rgba(249,115,22,0.1);border:1px solid rgba(249,115,22,0.3);border-radius:4px;padding:2px 8px">DEV MODE</span>
   <button class="hdr-btn" id="filter-toggle" onclick="toggleSidebar()" style="display:none">⊟ Filters</button>
   <span class="fv-switch" id="view-switch" style="display:none">
@@ -1042,6 +1044,7 @@ body{overflow-x:hidden}
           <button id="tvk-between"        onclick="setTransferKind('between')">BETWEEN SEASONS</button>
           <button id="tvk-in"             onclick="setTransferKind('in-season')">MID-SEASON</button>
           <button id="tvk-lead"           onclick="setTransferKind('lead')">NO TEAM YET</button>
+          <button id="tvk-new"            onclick="setTransferKind('new')">NEW TO FOOTBALL</button>
         </span>
         <!-- ⚠️ STACKABLE. Competition, grade, kind and the search box all apply
              TOGETHER; none of them replaces another. The counts in the note
@@ -1348,7 +1351,7 @@ body{overflow-x:hidden}
       <div style="display:flex;flex-direction:column;gap:10px">
         <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;padding:6px 10px;background:var(--s2);border-radius:var(--r)">
           <span style="color:var(--tx3);font-family:'DM Mono',monospace;letter-spacing:0.5px">VERSION</span>
-          <span style="color:var(--gold);font-family:'DM Mono',monospace;font-weight:500">v1.49</span>
+          <span style="color:var(--gold);font-family:'DM Mono',monospace;font-weight:500">v1.50</span>
         </div>
 
 
@@ -1640,7 +1643,7 @@ function applyTransferURL(u) {
   if (u.tb) S.transferClub = u.tb;
   // 'all' is the explicit every-season choice; anything else is a year.
   if (u.ts) S.transferYear = (u.ts === 'all') ? '' : u.ts;
-  if (['all', 'between', 'in-season', 'lead'].includes(u.tk)) S.transferKind = u.tk;
+  if (['all', 'between', 'in-season', 'lead', 'new'].includes(u.tk)) S.transferKind = u.tk;
   // ⚠️ 'out' AND 'in' ARE OLD LINKS, not current values. CLUB LEFT and
   // CLUB JOINED were one grouping wearing two buttons; both now mean 'club'.
   // A link someone was sent last week must still land on the right view.
@@ -3056,7 +3059,7 @@ function syncTransferToggles() {
   ['club','comp','grade','name'].forEach(k =>
     on('tvs-' + k, k === S.transferSort));
   [['all','tvk-all'],['between','tvk-between'],['in-season','tvk-in'],
-   ['lead','tvk-lead']].forEach(([k, id]) => on(id, k === S.transferKind));
+   ['lead','tvk-lead'],['new','tvk-new']].forEach(([k, id]) => on(id, k === S.transferKind));
   on('tvv-list', S.transferView !== 'summary');
   on('tvv-summary', S.transferView === 'summary');
   // ⚠️ THE SEARCH BOX IS A CONTROL LIKE THE REST. A link carrying `tq`
@@ -3134,6 +3137,11 @@ function tvSeasonOf(t) {
   if (!t) return '';
   if (t.kind === 'in-season') return String(t.year || t.fromYear || '');
   if (t.kind === 'between') return String(t.toYear || '');
+  // ⚠️ A 'new' ROW HAS NO fromYear AT ALL — there is no season they came
+  // from. Without this line it falls through to the n+1 rule below, gets NaN,
+  // returns '', and is then filtered out by the season dropdown, which always
+  // has a year selected. Every new-to-football row would be invisible.
+  if (t.kind === 'new') return String(t.toYear || '');
   const n = Number(t.fromYear);
   return isFinite(n) && n > 0 ? String(n + 1) : '';
 }
@@ -3205,6 +3213,11 @@ function tvClubTotals(rows, year, comp) {
   // how many of those rows are registrations PlayHQ has not placed in a team
   // yet — not a third bucket beside them.
   for (const t of rows) {
+    // ⚠️ COUNTED ONCE, IN THE NEW COLUMN, WHICH newToFootball ALREADY
+    // FILLS. Letting a 'new' row through here would add it to IN as well —
+    // the same player in two columns — and invent an OUT for "(club
+    // unknown)", a club that does not exist, on every one of them.
+    if (t.kind === 'new') continue;
     const from = t.fromClubName || '(club unknown)';
     const to = t.toClubName || '(club unknown)';
     get(from).out++;
@@ -3232,6 +3245,10 @@ function tvFlowsFor(rows, club) {
   // second pass over the data and a second chance to disagree with the list.
   const put = (m, k, t) => { if (!m.has(k)) m.set(k, []); m.get(k).push(t); };
   for (const t of rows) {
+    // ⚠️ NOT DRAWN. Every band runs from one club to another and a
+    // new-to-football player left nobody, so there is no box to start from.
+    // Drawn anyway they would all pile into a single "?" source.
+    if (t.kind === 'new') continue;
     const isFrom = t.fromClubName === club, isTo = t.toClubName === club;
     if (t.kind === 'lead' && (isFrom || isTo)) lead++;
     if (isFrom) put(out, t.toClubName || '?', t);
@@ -3459,6 +3476,7 @@ function tvFlowTip(club, other, isIn, list, season) {
     (t.fromTeam ? '  \u2014 ' + t.fromTeam : '') +
     (tvGrade(t) ? '  (' + tvGrade(t) + ')' : '') +
     (t.kind === 'lead' ? '  [no team yet]'
+      : t.kind === 'new' ? '  [new to football]'
       : t.kind === 'in-season' ? '  [mid-season]' : '');
   // ⚠️ TRUNCATED, AND IT SAYS SO. A native SVG tooltip of 60 names is unusable
   // and, worse, a silently clipped one would misreport the band's size.
@@ -3867,7 +3885,8 @@ function renderTransfers() {
   // folding it into a transfer total would state something the data cannot
   // support. Two numbers, always.
   const shownLeads = shown.filter(t => t.kind === 'lead').length;
-  const shownMoves = shown.length - shownLeads;
+  const shownNew = shown.filter(t => t.kind === 'new').length;
+  const shownMoves = shown.length - shownLeads - shownNew;
   // ⚠️ COUNTS AND FILTERS, NOTHING ELSE. This line used to carry four
   // sentences of standing explanation — what a floor is, how permits are
   // handled, that every player had been checked — every one of which the
@@ -4052,7 +4071,23 @@ function renderTransfers() {
         // somebody might verify it — nobody will, and it was already certain.
         ? '<span class="tv-tag tv-lead" title="Registered with this club for next season. The club has not yet put them in a team, which is why no season or grade is shown.">registered, no team yet</span>' +
           (t.toComp ? '<span class="tv-season">' + tvEsc(t.toComp) + '</span>' : '')
-        : '<span class="tv-tag">' + tvEsc([t.toComp, t.toYear].filter(Boolean).join(' ') || 'next season') + '</span>';
+        : t.kind === 'new'
+          // ⚠️ WHAT IT IS AND WHERE IT CAME FROM. This player has no football
+          // record of any kind — the claim rests entirely on PlayHQ listing a
+          // club against a profile with no team, matched to the basketball
+          // repo by uuid. The tag says DEDUCED so no one reads it as a signing
+          // announcement.
+          ? '<span class="tv-tag tv-new" title="NEW TO FOOTBALL — registered with this club and never played football in any competition held here. DEDUCED: PlayHQ lists the club against their profile but no team, and they were matched to the basketball records by player id. Not a transfer: they did not leave anybody.">new to football</span>' +
+            (t.toComp ? '<span class="tv-season">' + tvEsc([t.toComp, t.toYear].filter(Boolean).join(' ')) + '</span>' : '')
+          : '<span class="tv-tag">' + tvEsc([t.toComp, t.toYear].filter(Boolean).join(' ') || 'next season') + '</span>';
+    // The basketball record, on the same terms as the rosters view: the grade
+    // never without the season that dates it, and the games labelled career.
+    const bb = t.bball && typeof t.bball === 'object' ? t.bball : null;
+    const bbWhen = bb ? (bb.age && bb.season ? `${bb.age} in ${bb.season}` : (bb.season || '')) : '';
+    const bbTxt = bb ? [bbWhen, bb.team || '', bb.gp ? `${bb.gp} career games` : ''].filter(Boolean).join(' \u00b7 ') : '';
+    const bbSpan = bbTxt
+      ? '<span class="rv-bball" title="From the basketball record. Not football games. The age group is the youngest grade they played in that basketball season \u2014 a junior may play up but never down \u2014 and it is a basketball age in a basketball season, not a football age group.">BBALL ' + tvEsc(bbTxt) + '</span>'
+      : '';
     const fill = t.possibleFillIn
       // Flagged, never hidden: one or two games for another club is usually a
       // permit, and only a human can tell which.
@@ -4083,9 +4118,15 @@ function renderTransfers() {
     // BY GRADE) both are, because then neither is implied by the heading.
     const other = club && t.fromClubName === club ? t.toClubName
       : club && t.toClubName === club ? t.fromClubName : null;
-    const move = other !== null
-      ? tvEsc(other || '?')
-      : tvEsc(t.fromClubName || '?') + ' → ' + tvEsc(t.toClubName || '?');
+    // ⚠️ NEVER "? → Norwood". A question mark means "we could not resolve
+    // the club"; here there is no club to resolve, and the two must not read
+    // the same. Under a club heading the name is already implied, so the cell
+    // is empty; elsewhere it names the destination and nothing else.
+    const move = t.kind === 'new'
+      ? (club ? '' : tvEsc(t.toClubName || '?'))
+      : other !== null
+        ? tvEsc(other || '?')
+        : tvEsc(t.fromClubName || '?') + ' → ' + tvEsc(t.toClubName || '?');
     return '<div class="tv-row">' +
       '<span class="tv-name">' + tvEsc(t.name || '(unnamed)') + '</span>' +
       (t.age ? '<span class="tv-age">' + tvEsc(tvAge(t.age)) + '</span>' : '') +
@@ -4093,7 +4134,7 @@ function renderTransfers() {
       teams +
       '<span class="tv-season">' + tvEsc([t.comp, t.year].filter(Boolean).join(' ')
         || (t.kind === 'lead' ? 'from ' + [t.fromComp, t.fromYear].filter(Boolean).join(' ') : '')) + '</span>' +
-      kind + fill + games +
+      kind + bbSpan + fill + games +
       // ⚠️ THE SIDE THEY TURNED OUT FOR, when it is not their own club. Without
       // it the row reads "Heathmont → Vermont" with a Norwood team beside it
       // and no explanation of why.
@@ -4123,6 +4164,17 @@ function renderTransfers() {
     // group but interleaved them in one run ordered by a hidden direction key,
     // which reads as unsorted. OUT, IN and REGISTERED are now headed blocks.
     const keysOf = (t) => {
+      // ⚠️ A NEW-TO-FOOTBALL ROW BELONGS TO ONE CLUB, THE ONE IT JOINED.
+      // Keyed the usual way its empty from-side became a group of its own
+      // called "(club unknown)" — a club that does not exist, carrying every
+      // first-timer in the league — and under BY COMP the same row landed in
+      // "(competition unknown)". There is nothing unknown about either: there
+      // is simply no club and no competition they came from.
+      if (t.kind === 'new') {
+        if (byComp) return [t.toComp || '(competition unknown)'];
+        if (byGrade) return [t.age || '(age unknown)'];
+        return [t.toClubName || '(club unknown)'];
+      }
       if (byComp) return [t.fromComp || '(competition unknown)'];
       if (byGrade) return [t.age || '(age unknown)'];
       const a = t.fromClubName || '(club unknown)';
@@ -4159,12 +4211,16 @@ function renderTransfers() {
       return String(a[0]).localeCompare(String(b[0]));
     })) {
       if (!byClub) {
-        const moves = list.filter(t => t.kind !== 'lead');
-        const ld = list.length - moves.length;
+        const nw = list.filter(t => t.kind === 'new');
+        const moves = list.filter(t => t.kind !== 'lead' && t.kind !== 'new');
+        const ld = list.length - moves.length - nw.length;
         parts.push('<div class="tv-club">' + tvEsc(byGrade ? tvAge(club) : club) +
           '<span class="tv-count">' + moves.length + ' with a team' +
-          (ld ? ' · ' + ld + ' registered, no team' : '') + '</span></div>');
-        parts.push(section('MOVES', moves, null) + section('REGISTERED, NO TEAM YET', list.filter(t => t.kind === 'lead'), null));
+          (ld ? ' · ' + ld + ' registered, no team' : '') +
+          (nw.length ? ' · ' + nw.length + ' new to football' : '') + '</span></div>');
+        parts.push(section('MOVES', moves, null) +
+          section('REGISTERED, NO TEAM YET', list.filter(t => t.kind === 'lead'), null) +
+          section('NEW TO FOOTBALL', nw, null));
         continue;
       }
       // ⚠️ TWO SECTIONS. A row is a departure or an arrival, and that is the
@@ -4176,8 +4232,15 @@ function renderTransfers() {
       // A row whose two clubs are the same cannot occur in PlayHQ data; it is
       // filed under OUT so that the two sections always account for every row
       // in the group, rather than vanishing from both.
-      const inn = list.filter(t => t.toClubName === club && t.fromClubName !== club);
-      const out = list.filter(t => !(t.toClubName === club && t.fromClubName !== club));
+      // ⚠️ THREE SECTIONS NOW, NOT TWO. A new-to-football player satisfies
+      // the IN test (`toClubName === club`, no from club) and would be folded
+      // into IN silently — so "31 in" would mix players taken off other clubs
+      // with first-timers, which is the one distinction this whole feature
+      // exists to draw. Held out of both and given their own section.
+      const nw  = list.filter(t => t.kind === 'new');
+      const rest = list.filter(t => t.kind !== 'new');
+      const inn = rest.filter(t => t.toClubName === club && t.fromClubName !== club);
+      const out = rest.filter(t => !(t.toClubName === club && t.fromClubName !== club));
       // ⚠️ THE DIAGRAM HAD ONE WAY IN: a club name in the SUMMARY table. A
       // reader scrolling the list had no route to it at all. The heading is
       // now the same door.
@@ -4193,6 +4256,8 @@ function renderTransfers() {
         tvEsc(club) + '</span>' +
         '<span class="tv-count">' +
         out.length + ' out · ' + inn.length + ' in' +
+        (nw.length ? '<span class="tv-newcount" title="Registered with this club and never played football anywhere we hold. Not counted in IN or NET.">' +
+          ' · ' + nw.length + ' new to football</span>' : '') +
         (away ? '<span class="tv-permit" title="Played in this club\u2019s teams on a ' +
           'permit and have not come back. Registered to another club, so not ' +
           'counted as transfers in or out.">' + ' · ' + away +
@@ -4204,7 +4269,7 @@ function renderTransfers() {
       // rows, not their order within a section, not the grouping. Two controls
       // that look like filters and only reorder two lines are worse than one
       // control, so they are now BY CLUB.
-      for (const [t, l] of [['OUT', out], ['IN', inn]]) {
+      for (const [t, l] of [['OUT', out], ['IN', inn], ['NEW TO FOOTBALL', nw]]) {
         parts.push(section(t, l, club));
       }
     }
