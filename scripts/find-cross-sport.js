@@ -2,7 +2,7 @@
 // scripts/find-cross-sport.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'find-cross-sport v20 2026-12-09 keep-the-latest-season';
+const VERSION = 'find-cross-sport v21 2026-12-09 order-seasons-by-date-not-by-name';
 
 //
 // Finds football registrations for children football has never seen, using the
@@ -225,6 +225,45 @@ function loadSeasons() {
   return m.size ? m : null;
 }
 
+// ⚠️ "MOST RECENT" WAS DECIDED BY COMPARING SEASON NAMES AS STRINGS, and the
+// stattrack season index carries NO DATE — its own sample line is
+// {"id":"10107609","name":"Summer 2021/22","grades":[...]}. So `d` is empty
+// for every season and the comparison fell through to the name:
+//
+//     "Winter 2023" > "Summer 2026/27"      because 'W' > 'S'
+//     "Winter 2023" > "2026-10-01"          because 'W' > '2'
+//
+// Every Winter season outranked every Summer season whatever the year, and a
+// player in the middle of Summer 2026/27 was shown a grade from Winter 2023.
+// Mark spotted it on the dashboard.
+//
+// ⚠️ THE KEY IS A NUMBER NOW: year * 100 + the month the season STARTS. The
+// Victorian basketball calendar is Summer Oct–Mar (named for both years,
+// "Summer 2026/27", and keyed on the FIRST — it starts in that one) and
+// Winter Apr–Sep. Terms and the other two seasons are placed on the same
+// scale. An unrecognised name gets mid-year rather than a position that
+// silently wins or silently loses.
+const SEASON_MONTH = [
+  [/\bsummer\b/i, 10], [/\bspring\b/i, 9], [/\bwinter\b/i, 4], [/\bautumn\b/i, 3],
+  [/\bterm\s*1\b/i, 2], [/\bterm\s*2\b/i, 4], [/\bterm\s*3\b/i, 7], [/\bterm\s*4\b/i, 10],
+];
+function seasonSortKey(s) {
+  const name = String((s && s.n) || '');
+  const d = String((s && s.d) || '');
+  // A real date beats any guess from a name — but only when it IS a date.
+  // `d` also falls back to a bare year in loadSeasons, which is not one.
+  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(d);
+  if (iso) return Number(iso[1]) * 100 + Number(iso[2]);
+  // ⚠️ THE FIRST YEAR IN THE NAME. "Summer 2026/27" starts in 2026; taking the
+  // 27 would file it under year 27 and sort it before everything.
+  const ym = /\b(20\d\d)\b/.exec(name) || /\b(20\d\d)\b/.exec(d);
+  const year = ym ? Number(ym[1]) : 0;
+  if (!year) return 0;
+  let month = 6;
+  for (const [re, mo] of SEASON_MONTH) { if (re.test(name)) { month = mo; break; } }
+  return year * 100 + month;
+}
+
 // ⚠️ THE YOUNGEST GRADE OF THE MOST RECENT SEASON. A junior may play UP an
 // age group but never DOWN, so the youngest grade they appeared in is their
 // own age group or an upper bound on it. Taken from the LATEST season only:
@@ -235,9 +274,13 @@ function basketballDetail(v, teams, seasons) {
   let best = null;
   for (const sid of Object.keys(h)) {
     const s = seasons && seasons.get(sid);
-    const key = (s && s.d) || (s && s.n) || sid;
-    if (!best || String(key) > String(best.key)) best = { sid, key, s };
+    const key = seasonSortKey(s);
+    // ⚠️ A SEASON THE INDEX DOES NOT KNOW SCORES 0 and must never beat one it
+    // does. `>` not `>=`, so the first of two equal keys is kept and the
+    // result does not depend on object key order.
+    if (!best || key > best.key) best = { sid, key, s };
   }
+  if (best && !best.key) return null;
   if (!best) return null;
   const ids = Array.isArray(h[best.sid]) ? h[best.sid] : [];
   let age = '', lowest = 99, names = [];
