@@ -2,7 +2,7 @@
 // scripts/build-transfers.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'build-transfers v31 2026-12-08 bball-season-and-team';
+const VERSION = 'build-transfers v32 2026-12-08 bball-age-in-b-not-a';
 
 //
 // Builds data/transfers.json: every player who has changed club, from two
@@ -1201,24 +1201,27 @@ function main() {
         if (!cc) { inferredNoComp++; continue; }
         const sid = futureByComp.get(cc.comp);
         if (!sid) { inferredNoSeason++; continue; }
-        // ⚠️ likelyAge IS FROM BASKETBALL AND IS AN UPPER BOUND. A junior may
-        // play UP an age group but never down, so the youngest grade they
-        // appeared in is their own or higher. It goes on the row because an
-        // age group is the first thing anyone filters a roster by, and the
-        // row is already marked CLUB ONLY — the whole row is an estimate.
+        // ⚠️ THE BASKETBALL GRADE TRAVELS IN `b`, NEVER IN `a`. `a` is the
+        // FOOTBALL age group and it drives the roster age filter. A
+        // basketball grade is an age in ITS OWN season and the two year
+        // bases do not line up: a U13 in Winter 2026 is U14 for football
+        // 2027, and a "Summer 2026/27" grade spans two years with no single
+        // base at all. Mapping it would be a guess applied to every seeded
+        // row, so v32 stopped mapping. The grade is shown WITH the season it
+        // came from — "U13 in Summer 2026/27" — which is a fact, and it
+        // filters nothing.
         //
-        // ⚠️ IT MUST NOT BEAT A REAL AGE. rosterAdd prefers the team name for
-        // a non-played row and there is no team here, so this is the only
-        // source; if a team ever appears, the real age wins by that rule.
-        if (s.likelyAge) seedWithAge++;
-        // The season label and team name live beside the totals, so the row
-        // can say WHICH basketball season the age came from rather than
-        // leaving the reader to assume it is current.
+        // ⚠️ `a` IS PASSED EMPTY BELOW, deliberately. rosterAdd prefers the
+        // team name for a non-played row and there is no team here, so an
+        // age passed in would be the row's football age outright.
         const bb = s.bball ? { ...s.bball } : {};
         if (s.bbSeason) bb.season = s.bbSeason;
         if (s.bbTeam) bb.team = s.bbTeam;
+        // After the const, not before it. Three defects in this file have
+        // been a use above the declaration.
+        if (s.likelyAge) { bb.age = s.likelyAge; seedWithAge++; }
         rosterAdd(sid, club, null, s.uuid, rec.name || s.name || null,
-          s.likelyAge || '', 'inferred', null,
+          '', 'inferred', null,
           Object.keys(bb).length ? bb : null);
         const mm = byId.get(sid);
         const cn = clubLabel(club);
@@ -1234,7 +1237,7 @@ function main() {
     log('── seeded players (club known, no team) ──');
     log(`  in data/seed-players.json          : ${seedTotal}`);
     log(`  placed on a roster as INFERRED     : ${rosterInferred}`);
-    log(`  carrying a likely age from bball   : ${seedWithAge}`);
+    log(`  showing a bball grade and season   : ${seedWithAge}`);
     log(`  clubs gaining a new-to-football    : ${newToFootball.size}`);
     log(`  already had a row that season      : ${inferredSuperseded}  (the real one wins)`);
     log(`  club is in no competition we hold  : ${inferredNoComp}`);
