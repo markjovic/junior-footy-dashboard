@@ -2,7 +2,7 @@
 // scripts/find-cross-sport.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'find-cross-sport v19 2026-12-08 verify-against-statistics';
+const VERSION = 'find-cross-sport v20 2026-12-09 keep-the-latest-season';
 
 //
 // Finds football registrations for children football has never seen, using the
@@ -692,10 +692,26 @@ async function verify() {
     if (!s2) return;
     if (!blk) { noBlock++; }
     const years = [];
+    // ⚠️ v19 KEPT THE YEARS AND THREW THE REST AWAY. The season NAME and the
+    // CLUB are in the same response, and they are the only thing that can say
+    // WHICH competition a player has registered in when that season is not in
+    // our manifest. 91 seeds with perfect open-season evidence were dropped as
+    // "that competition has no open season" and nothing could say which
+    // competition, because the answer had already been discarded.
+    //
+    // Only the LATEST is kept: one small object per seed rather than a list
+    // that would treble the file, and for the seeds this matters to — the ones
+    // whose only season is the open one — latest and only are the same thing.
+    let latest = null;
     for (const g of ((blk && blk.seasonStatistics) || [])) {
       for (const st of (g.statistics || [])) {
-        const y = seasonYear(st.season && st.season.name);
-        if (y) years.push(y);
+        const nm = st.season && st.season.name;
+        const y = seasonYear(nm);
+        if (!y) continue;
+        years.push(y);
+        if (!latest || y > latest.y) {
+          latest = { y, name: String(nm || ''), club: String((st.club && st.club.name) || '') };
+        }
       }
     }
     const uniq = [...new Set(years)].sort((a, b) => a - b);
@@ -705,6 +721,11 @@ async function verify() {
     // player it may safely call new and the other is a player it knows nothing
     // about yet.
     s2.phqSeasons = uniq;
+    // ⚠️ THE CLUB NAME HERE IS PlayHQ's OWN, and it carries the league in
+    // brackets — "Mornington Junior Football Club (Frankston and District
+    // Junior Football League)". That is a better source for the destination
+    // club than lastInteractedOrganisation, which carries no season at all.
+    if (latest) s2.phqLatest = latest; else delete s2.phqLatest;
     s2.phqCheckedAt = TODAY;
     answered++;
     if (uniq.length) hasPast++; else clean++;
@@ -733,6 +754,27 @@ async function verify() {
     log('  oldest season on record, by year:');
     for (const y of [...byOldest.keys()].sort((a, b) => a - b)) {
       log(`    ${y} : ${byOldest.get(y)}`);
+    }
+  }
+
+  // ⚠️ WHO ARE THE OPEN-SEASON-ONLY SEEDS REGISTERING WITH? This is the table
+  // that was missing. A seed whose ONLY season is the newest one on record is
+  // a confirmed registration and nothing before it; naming the club says which
+  // competition, and therefore whether our manifest is missing a season.
+  const newest = Math.max(0, ...[...byOldest.keys()]);
+  const onlyOpen = seeds.filter(x => Array.isArray(x.phqSeasons) && x.phqSeasons.length
+    && x.phqSeasons[0] >= newest);
+  if (onlyOpen.length) {
+    log('');
+    log(`  ${onlyOpen.length} seed(s) have NO season before ${newest}. Their club, as PlayHQ`);
+    log('  names it — the bracketed league is the competition they have registered in:');
+    const byClub = new Map();
+    for (const x of onlyOpen) {
+      const k = (x.phqLatest && x.phqLatest.club) || '(club not named in the statistics)';
+      byClub.set(k, (byClub.get(k) || 0) + 1);
+    }
+    for (const [k, n] of [...byClub.entries()].sort((a, b) => b[1] - a[1])) {
+      log(`    ${String(n).padStart(4)}  ${k}`);
     }
   }
   if (result && result.blocks) log(`  blocks: ${result.blocks}`);

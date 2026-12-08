@@ -2,7 +2,7 @@
 // scripts/build-transfers.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'build-transfers v34 2026-12-08 gate-new-on-phq-seasons';
+const VERSION = 'build-transfers v35 2026-12-09 keep-the-seasonless-registrations';
 
 //
 // Builds data/transfers.json: every player who has changed club, from two
@@ -1164,6 +1164,7 @@ function main() {
   // for them. The basketball record rides along in `bball` as the evidence.
   const newRows = [];
   let seedHeldNoEvidence = 0, seedHeldHasPast = 0, seedOpenOnly = 0;
+  let seedNoSeasonKept = 0, seedNoSeasonDropped = 0;
   if (fs.existsSync(SEED_PATH) && fs.existsSync(REG_PATH)) {
     let seedFile = null;
     try { seedFile = JSON.parse(fs.readFileSync(SEED_PATH, 'utf8')); }
@@ -1202,6 +1203,15 @@ function main() {
         if (!m || !m.compName) continue;
         futureByComp.set(splitSeason(m.compName).comp, sid);
       }
+      // ⚠️ THE OPEN YEAR WITHOUT A SEASON OF OURS. A seed whose competition we
+      // hold no open season for still has to be judged against SOMETHING, and
+      // the newest open season anywhere is the right yardstick: every tracked
+      // competition opens the same year.
+      let openYearAny = 0;
+      for (const sid2 of futureByComp.values()) {
+        const y = Number(splitSeason((byId.get(sid2) || {}).compName || '').year) || 0;
+        if (y > openYearAny) openYearAny = y;
+      }
 
       for (const s of seeds) {
         if (!s || !s.uuid) continue;
@@ -1211,8 +1221,18 @@ function main() {
         if (!club) continue;
         const cc = clubComp.get(club);
         if (!cc) { inferredNoComp++; continue; }
-        const sid = futureByComp.get(cc.comp);
-        if (!sid) { inferredNoSeason++; continue; }
+        // ⚠️ NO LONGER A REASON TO DROP ANYONE, AND IT USED TO RUN FIRST.
+        // v34 discarded 840 seeds here before the evidence gate had looked at
+        // them, 91 of which had the BEST evidence in the whole set — a 2027
+        // season in PlayHQ's own statistics and nothing before it. They were
+        // thrown away for a structural reason (we hold no 2027 season for
+        // their competition) and the counter could not even say which
+        // competition, because it was one number.
+        //
+        // The gate now runs FIRST, so the held/passed figures describe every
+        // seed. Placement is decided afterwards, and a registration we are
+        // sure of is kept whether or not we have a season to file it under.
+        const sid = futureByComp.get(cc.comp) || null;
 
         // ⚠️ ZERO TEAMS NEVER MEANT "NEVER PLAYED", and v27–v33 believed it
         // did. probe-seed-history v2, 2026-12-08, over 40 seeds: 33 of them
@@ -1243,12 +1263,44 @@ function main() {
         // re-seed and no manual step. Nobody is blocked, only deferred. The
         // opposite — recording the verdict — is what `checked` does in
         // find-cross-sport, and a seed stamped there is never looked at again.
-        const openYear = Number(splitSeason((byId.get(sid) || {}).compName || '').year) || 0;
+        const openYear = sid
+          ? (Number(splitSeason((byId.get(sid) || {}).compName || '').year) || 0)
+          : openYearAny;
         const ps = s.phqSeasons;
         if (!Array.isArray(ps)) { seedHeldNoEvidence++; continue; }
         if (ps.length) {
           if (!openYear || ps.some(y => Number(y) < openYear)) { seedHeldHasPast++; continue; }
           seedOpenOnly++;
+        }
+
+        // ⚠️ KEPT, NOT DROPPED. No season of ours to file them under, so there
+        // is no ROSTER row — the roster is keyed by season and there is no key.
+        // The transfer row stands on its own evidence: PlayHQ's own club name,
+        // which carries the league in brackets, and the year off the season it
+        // named. `seasonId` is null and says so rather than borrowing one.
+        if (!sid) {
+          const pl = s.phqLatest;
+          if (!pl || !Number(pl.y) || Number(pl.y) < openYearAny) { seedNoSeasonDropped++; continue; }
+          const bbNo = s.bball ? { ...s.bball } : {};
+          if (s.bbSeason) bbNo.season = s.bbSeason;
+          if (s.bbTeam) bbNo.team = s.bbTeam;
+          if (s.likelyAge) bbNo.age = s.likelyAge;
+          newRows.push({
+            kind: 'new',
+            uuid: s.uuid, name: rec.name || s.name || null, age: '',
+            comp: '', year: '', seasonId: null,
+            fromClub: null, fromClubName: null, fromTeam: '', fromGames: null,
+            fromGrade: '', fromComp: '', fromYear: '',
+            permitHost: null,
+            toClub: club, toClubName: pl.club || clubLabel(club),
+            toTeam: '', toGames: null,
+            toComp: '', toYear: String(pl.y),
+            orgKind: 'season',
+            bball: Object.keys(bbNo).length ? bbNo : null,
+            overlapDays: null, fewGames: false, possibleFillIn: false,
+          });
+          seedNoSeasonKept++;
+          continue;
         }
         // ⚠️ THE BASKETBALL GRADE TRAVELS IN `b`, NEVER IN `a`. `a` is the
         // FOOTBALL age group and it drives the roster age filter. A
@@ -1305,6 +1357,8 @@ function main() {
     log(`  HELD — never checked against stats : ${seedHeldNoEvidence}  (run find-cross-sport mode=verify)`);
     log(`  HELD — played before the open season: ${seedHeldHasPast}`);
     log(`  passed: open-season registration    : ${seedOpenOnly}`);
+    log(`  kept with NO season of ours to use  : ${seedNoSeasonKept}  (row only, no roster — club named by PlayHQ)`);
+    log(`  dropped: no season AND no evidence  : ${seedNoSeasonDropped}`);
     log(`  placed on a roster as INFERRED     : ${rosterInferred}`);
     log(`  showing a bball grade and season   : ${seedWithAge}`);
     log(`  clubs gaining a new-to-football    : ${newToFootball.size}`);
