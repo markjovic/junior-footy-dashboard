@@ -317,7 +317,7 @@
     },
     "2e137b81": {
       "code": "2e137b81",
-      "orgName": "AFL Barwon FNL",
+      "orgName": "Barwon Football Netball",
       "type": "ASSOCIATION",
       "state": "VIC",
       "suburb": "Highton",
@@ -389,7 +389,7 @@
           "retired": true
         }
       ],
-      "name": "AFL Barwon FNL",
+      "name": "Barwon Football Netball",
       "vip": false,
       "excludeGrades": [],
       "migrated": false
@@ -476,6 +476,16 @@
         }
       ],
       "seasons": [
+        {
+          "id": "736ee03f",
+          "name": "2027",
+          "competitionId": "33f0fa7b",
+          "competitionName": "Essendon District Football League (EDFL)",
+          "startDate": "2027-04-09",
+          "endDate": "2027-09-26",
+          "status": "UPCOMING",
+          "retired": false
+        },
         {
           "id": "07a9daa6",
           "name": "2026",
@@ -795,6 +805,16 @@
         }
       ],
       "seasons": [
+        {
+          "id": "9b3d9308",
+          "name": "2027",
+          "competitionId": "ad745851",
+          "competitionName": "Outer East Football Netball - Senior Football",
+          "startDate": "2026-11-01",
+          "endDate": "2027-10-31",
+          "status": "ACTIVE",
+          "retired": false
+        },
         {
           "id": "b7301563",
           "name": "2026",
@@ -1369,7 +1389,7 @@
     },
     {
       "org": "2e137b81",
-      "orgName": "AFL Barwon FNL",
+      "orgName": "Barwon Football Netball",
       "seasonId": "b0819752",
       "seasonName": "2027",
       "compName": null,
@@ -1388,7 +1408,7 @@
     },
     {
       "org": "2e137b81",
-      "orgName": "AFL Barwon FNL",
+      "orgName": "Barwon Football Netball",
       "seasonId": "cfa23107",
       "seasonName": "2026",
       "compName": null,
@@ -1407,7 +1427,7 @@
     },
     {
       "org": "2e137b81",
-      "orgName": "AFL Barwon FNL",
+      "orgName": "Barwon Football Netball",
       "seasonId": "6918c9aa",
       "seasonName": "2025",
       "compName": null,
@@ -1426,7 +1446,7 @@
     },
     {
       "org": "2e137b81",
-      "orgName": "AFL Barwon FNL",
+      "orgName": "Barwon Football Netball",
       "seasonId": "a7b7807f",
       "seasonName": "2024",
       "compName": null,
@@ -1445,7 +1465,7 @@
     },
     {
       "org": "2e137b81",
-      "orgName": "AFL Barwon FNL",
+      "orgName": "Barwon Football Netball",
       "seasonId": "e09955f8",
       "seasonName": "2023",
       "compName": null,
@@ -1464,7 +1484,7 @@
     },
     {
       "org": "2e137b81",
-      "orgName": "AFL Barwon FNL",
+      "orgName": "Barwon Football Netball",
       "seasonId": "bc4ccadc",
       "seasonName": "2022",
       "compName": null,
@@ -2061,6 +2081,25 @@
     {
       "org": "6ad68fba",
       "orgName": "Outer East FN - Senior Football",
+      "seasonId": "9b3d9308",
+      "seasonName": "2027",
+      "compName": null,
+      "competitionId": "ad745851",
+      "status": "ACTIVE",
+      "startDate": "2026-11-01",
+      "endDate": "2027-10-31",
+      "retired": false,
+      "file": "data/orgs/6ad68fba-current.json",
+      "phases": {
+        "results": false,
+        "players": false
+      },
+      "state": "active",
+      "stateAt": "2026-12-08T06:12:46.146Z"
+    },
+    {
+      "org": "6ad68fba",
+      "orgName": "Outer East FN - Senior Football",
       "seasonId": "b7301563",
       "seasonName": "2026",
       "compName": null,
@@ -2365,6 +2404,25 @@
     {
       "org": "8162176f",
       "orgName": "Essendon District Football League (EDFL)",
+      "seasonId": "736ee03f",
+      "seasonName": "2027",
+      "compName": null,
+      "competitionId": "33f0fa7b",
+      "status": "UPCOMING",
+      "startDate": "2027-04-09",
+      "endDate": "2027-09-26",
+      "retired": false,
+      "file": "data/orgs/8162176f-current.json",
+      "phases": {
+        "results": false,
+        "players": false
+      },
+      "state": "upcoming",
+      "stateAt": "2026-12-08T06:12:46.146Z"
+    },
+    {
+      "org": "8162176f",
+      "orgName": "Essendon District Football League (EDFL)",
       "seasonId": "07a9daa6",
       "seasonName": "2026",
       "compName": null,
@@ -2553,7 +2611,7 @@
       "stateAt": "2026-09-07T01:00:36.140Z"
     }
   ],
-  "lastSeasonDiscovery": "2026-12-01T08:40:32.709Z",
+  "lastSeasonDiscovery": "2026-12-08T06:13:01.873Z",
   "clubs": {
     "34253694": {
       "name": "Mooroolbark (Eastern Football Netball League)",
