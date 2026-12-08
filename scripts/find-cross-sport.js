@@ -2,7 +2,7 @@
 // scripts/find-cross-sport.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'find-cross-sport v18 2026-12-08 no-age-cut';
+const VERSION = 'find-cross-sport v19 2026-12-08 verify-against-statistics';
 
 //
 // Finds football registrations for children football has never seen, using the
@@ -605,6 +605,147 @@ function labelStats(all, known, fields, floor) {
 // a `registered` outcome is never re-probed by design, so a recheck_days=1
 // run re-asks 300,000 known misses and never touches a single seed. That
 // instruction was given and cost a 6,000-call run on 2026-12-08.
+// ⚠️ ZERO TEAMS NEVER MEANT "NEVER PLAYED". Measured 2026-12-08 by
+// probe-seed-history v2 over 40 seeds and 60 known-played players:
+//
+//   - 4 of 60 players we KNOW played returned ZERO teams, one of them from
+//     2026. publicProfileTeams is not full history.
+//   - 33 of 40 seeds (82.5%) have a football record. Every one of them was
+//     invisible to the teams query and visible in publicProfileStatistics.
+//   - careerStatistics.totalStatistics.count was 0 on ALL FORTY. It is not a
+//     usable signal and nothing should gate on it.
+//   - seasonStatistics[].statistics[].season.name IS populated, back to 2002.
+//
+// So the only query that can see a player's past is publicProfileStatistics,
+// and the only field in it worth reading is the season NAME. That is what this
+// mode collects, onto `phqSeasons` on each seed.
+//
+// ⚠️ IT RECORDS, IT DOES NOT DECIDE. build-transfers applies the rule, from
+// this evidence, on every run. A seed held back today because it has a 2019
+// season is re-judged tomorrow from the same field, and the moment a player
+// turns up with an open-season registration the rule lets them through with no
+// re-seed and no manual step. Deciding here would freeze the verdict into a
+// file nobody re-reads — which is exactly what `checked` already does, and why
+// a seed stamped `registered` is never probed again.
+const Q_STATS = `query publicProfileStatistics($profileID: ID!) {
+  publicProfileStatistics(profileID: $profileID) {
+    seasonStatistics {
+      name
+      statistics {
+        season { id name startDate }
+        club { id name }
+      }
+    }
+  }
+}`;
+
+// ⚠️ THE YEAR COMES FROM THE SEASON NAME, NEVER FROM startDate — an AFL 2026
+// season starts 2025-10-01.
+const seasonYear = (name) => {
+  const m = /\b(20\d\d)\b/.exec(String(name || ''));
+  return m ? Number(m[1]) : 0;
+};
+
+async function verify() {
+  log('VERIFY MODE — one publicProfileStatistics call per seed. Seeds are');
+  log('re-read from data/seed-players.json and `phqSeasons` is rewritten on each.');
+  if (!fs.existsSync(SEED_PATH)) die(`${SEED_PATH} does not exist — nothing to verify.`);
+  let file;
+  try { file = JSON.parse(fs.readFileSync(SEED_PATH, 'utf8')); }
+  catch (e) { die(`seed-players.json: ${e.message}`); }
+  const seeds = (file && file.players) || [];
+  if (!seeds.length) { log('seed-players.json holds no players.'); process.exit(2); }
+
+  const pool = phq.createPool({
+    size: POOL_SIZE, gapMs: GAP_MS, maxCalls: MAX_CALLS, maxAgeMs: 15 * 60 * 1000,
+  });
+  const perMin = Math.round((60000 / GAP_MS) * POOL_SIZE);
+  log(`  ${seeds.length} seed(s)   ${POOL_SIZE} session(s) at ${GAP_MS}ms — about ${perMin}/min`);
+  log(`  estimated ${Math.ceil(seeds.length / perMin)} minute(s)`);
+
+  const byUuid = new Map(seeds.map(x => [x.uuid, x]));
+  const plan = seeds.map(x => x.uuid).sort();
+  let answered = 0, errored = 0, noBlock = 0, notReached = 0;
+  let clean = 0, hasPast = 0;
+  const startedAt = Date.now();
+  let stoppedForTime = false;
+  const errorSamples = [];
+
+  const result = await pool.each(plan, async (uuid, call) => {
+    if (stoppedForTime || Date.now() - startedAt > TIME_BUDGET_MS) {
+      stoppedForTime = true; notReached++; return;
+    }
+    let json;
+    try { json = await call(Q_STATS, { profileID: uuid }, 'publicProfileStatistics'); }
+    catch (e) {
+      errored++;
+      if (errorSamples.length < 5) errorSamples.push(`${uuid}: ${String(e.message).slice(0, 140)}`);
+      return;
+    }
+    if (json.errors && json.errors.length) {
+      errored++;
+      if (errorSamples.length < 5) errorSamples.push(`${uuid}: ${String(json.errors[0].message || '').slice(0, 140)}`);
+      return;   // not stamped: an errored call has answered nothing
+    }
+    const blk = json?.data?.publicProfileStatistics || null;
+    const s2 = byUuid.get(uuid);
+    if (!s2) return;
+    if (!blk) { noBlock++; }
+    const years = [];
+    for (const g of ((blk && blk.seasonStatistics) || [])) {
+      for (const st of (g.statistics || [])) {
+        const y = seasonYear(st.season && st.season.name);
+        if (y) years.push(y);
+      }
+    }
+    const uniq = [...new Set(years)].sort((a, b) => a - b);
+    // ⚠️ WRITTEN EVEN WHEN EMPTY, and that is the point. An absent field means
+    // "never asked"; an empty array means "asked, and PlayHQ holds nothing".
+    // build-transfers treats those two as different, because one of them is a
+    // player it may safely call new and the other is a player it knows nothing
+    // about yet.
+    s2.phqSeasons = uniq;
+    s2.phqCheckedAt = TODAY;
+    answered++;
+    if (uniq.length) hasPast++; else clean++;
+  });
+
+  log('');
+  log('── verify ──');
+  log(`  seeds in the file            : ${seeds.length}`);
+  log(`  answered                     : ${answered}`);
+  log(`  no statistics block at all   : ${noBlock}`);
+  log(`  errored (not stamped)        : ${errored}`);
+  log(`  not reached (time budget)    : ${notReached}`);
+  log(`  NO season of any kind        : ${clean}`);
+  log(`  at least one season on record: ${hasPast}`);
+  if (errorSamples.length) { log('  error samples:'); for (const e of errorSamples) log('    ' + e); }
+
+  // The distribution that decides how many survive the gate.
+  const byOldest = new Map();
+  for (const x of seeds) {
+    if (!Array.isArray(x.phqSeasons) || !x.phqSeasons.length) continue;
+    const y = x.phqSeasons[0];
+    byOldest.set(y, (byOldest.get(y) || 0) + 1);
+  }
+  if (byOldest.size) {
+    log('');
+    log('  oldest season on record, by year:');
+    for (const y of [...byOldest.keys()].sort((a, b) => a - b)) {
+      log(`    ${y} : ${byOldest.get(y)}`);
+    }
+  }
+  if (result && result.blocks) log(`  blocks: ${result.blocks}`);
+  if (DRY) { log(''); log('DRY RUN — seed-players.json is unchanged.'); process.exit(2); }
+  if (!answered) { log(''); log('Nothing was answered — refusing to write.'); process.exit(3); }
+  file.players = seeds.sort((a, b) => a.uuid.localeCompare(b.uuid));
+  fs.writeFileSync(SEED_PATH, JSON.stringify(file, null, 2) + '\n');
+  log('');
+  log(`Wrote data/seed-players.json — ${answered} seed(s) carry phqSeasons`);
+  if (phq.logSummary) phq.logSummary();
+  process.exit(0);
+}
+
 async function enrich() {
   log('ENRICH MODE — no PlayHQ call is made. Seeds are re-read from the index.');
   if (!fs.existsSync(SEED_PATH)) die(`${SEED_PATH} does not exist — nothing to enrich.`);
@@ -738,6 +879,7 @@ async function catchment() {
   log(`=== ${VERSION} (playhq ${phq.LIB_VERSION}, store ${store.STORE_VERSION}) ===`);
   if (MODE === 'catchment') { await catchment(); return; }
   if (MODE === 'enrich') { await enrich(); return; }
+  if (MODE === 'verify') { await verify(); return; }
   log(`source: ${STATTRACK}   index: ${INDEX_DIR}${SPARSE ? ' (sparse)' : ''}` +
     `   limit ${LIMIT || 'none'}   recheck after ${RECHECK_DAYS}d` +
     (DRY ? '   DRY RUN — nothing written' : ''));

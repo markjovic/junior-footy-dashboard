@@ -2,7 +2,7 @@
 // scripts/build-transfers.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'build-transfers v33 2026-12-08 new-to-football-rows';
+const VERSION = 'build-transfers v34 2026-12-08 gate-new-on-phq-seasons';
 
 //
 // Builds data/transfers.json: every player who has changed club, from two
@@ -1163,6 +1163,7 @@ function main() {
   // a plausible-looking blank, and `age` is empty because football has none
   // for them. The basketball record rides along in `bball` as the evidence.
   const newRows = [];
+  let seedHeldNoEvidence = 0, seedHeldHasPast = 0, seedOpenOnly = 0;
   if (fs.existsSync(SEED_PATH) && fs.existsSync(REG_PATH)) {
     let seedFile = null;
     try { seedFile = JSON.parse(fs.readFileSync(SEED_PATH, 'utf8')); }
@@ -1212,6 +1213,43 @@ function main() {
         if (!cc) { inferredNoComp++; continue; }
         const sid = futureByComp.get(cc.comp);
         if (!sid) { inferredNoSeason++; continue; }
+
+        // ⚠️ ZERO TEAMS NEVER MEANT "NEVER PLAYED", and v27–v33 believed it
+        // did. probe-seed-history v2, 2026-12-08, over 40 seeds: 33 of them
+        // — 82.5% — have a football record, every one invisible to
+        // publicProfileTeams and visible only in publicProfileStatistics.
+        // Seasons back to 2002. The team records do not exist because the
+        // competition predates PlayHQ; the statistics came across in the
+        // migration.
+        //
+        // `phqSeasons` is the season YEARS that query returned, written by
+        // find-cross-sport mode=verify. Three states, and they are three
+        // different facts:
+        //
+        //   absent      never asked. HELD — not emitted, not discarded. With
+        //               82.5% of them wrong, "we have not checked" is not a
+        //               licence to publish.
+        //   []          asked, PlayHQ holds nothing. NEW: no football history
+        //               of any kind.
+        //   [years]     asked, and it holds seasons. NEW only if every one of
+        //               them is the open season — that is a player registered
+        //               for the season now opening and nothing before it,
+        //               which is precisely a first-timer who has signed.
+        //               Anything earlier is a returning player.
+        //
+        // ⚠️ RE-JUDGED EVERY RUN, FROM THE FIELD, NEVER STAMPED. A seed held
+        // today is reconsidered tomorrow on the same evidence, and the moment
+        // verify sees an open-season registration it is let through with no
+        // re-seed and no manual step. Nobody is blocked, only deferred. The
+        // opposite — recording the verdict — is what `checked` does in
+        // find-cross-sport, and a seed stamped there is never looked at again.
+        const openYear = Number(splitSeason((byId.get(sid) || {}).compName || '').year) || 0;
+        const ps = s.phqSeasons;
+        if (!Array.isArray(ps)) { seedHeldNoEvidence++; continue; }
+        if (ps.length) {
+          if (!openYear || ps.some(y => Number(y) < openYear)) { seedHeldHasPast++; continue; }
+          seedOpenOnly++;
+        }
         // ⚠️ THE BASKETBALL GRADE TRAVELS IN `b`, NEVER IN `a`. `a` is the
         // FOOTBALL age group and it drives the roster age filter. A
         // basketball grade is an age in ITS OWN season and the two year
@@ -1264,6 +1302,9 @@ function main() {
     log('');
     log('── seeded players (club known, no team) ──');
     log(`  in data/seed-players.json          : ${seedTotal}`);
+    log(`  HELD — never checked against stats : ${seedHeldNoEvidence}  (run find-cross-sport mode=verify)`);
+    log(`  HELD — played before the open season: ${seedHeldHasPast}`);
+    log(`  passed: open-season registration    : ${seedOpenOnly}`);
     log(`  placed on a roster as INFERRED     : ${rosterInferred}`);
     log(`  showing a bball grade and season   : ${seedWithAge}`);
     log(`  clubs gaining a new-to-football    : ${newToFootball.size}`);
