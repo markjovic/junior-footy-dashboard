@@ -2,7 +2,7 @@
 // scripts/build-transfers.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'build-transfers v32 2026-12-08 bball-age-in-b-not-a';
+const VERSION = 'build-transfers v33 2026-12-08 new-to-football-rows';
 
 //
 // Builds data/transfers.json: every player who has changed club, from two
@@ -1152,6 +1152,17 @@ function main() {
   // same number whatever season is on screen; these are all for the open
   // season, and a 2026 view must show none of them rather than all.
   const newToFootball = new Map();
+  // ⚠️ THE ROSTER WAS NOT ENOUGH. v27–v32 put a seeded player on the
+  // ROSTER and counted them in the summary's NEW column, and that was all —
+  // so the transfers LIST, which is where anyone actually looks to see who a
+  // club has picked up, showed nothing at all for them. They now get a row of
+  // their own, kind 'new'.
+  //
+  // ⚠️ NOT A MOVE, AND THE ROW SAYS SO IN EVERY FIELD. There is no club
+  // they left, so every from* field is null or empty rather than filled with
+  // a plausible-looking blank, and `age` is empty because football has none
+  // for them. The basketball record rides along in `bball` as the evidence.
+  const newRows = [];
   if (fs.existsSync(SEED_PATH) && fs.existsSync(REG_PATH)) {
     let seedFile = null;
     try { seedFile = JSON.parse(fs.readFileSync(SEED_PATH, 'utf8')); }
@@ -1228,6 +1239,23 @@ function main() {
         if (mm && mm.compName && cn) {
           const k = `${mm.compName}|${cn}`;
           newToFootball.set(k, (newToFootball.get(k) || 0) + 1);
+          const ts = splitSeason(mm.compName);
+          // Every key a lead row carries, so no reader of this file ever sees
+          // `undefined` from a quarter of the array.
+          newRows.push({
+            kind: 'new',
+            uuid: s.uuid, name: rec.name || s.name || null, age: '',
+            comp: '', year: '', seasonId: sid,
+            fromClub: null, fromClubName: null, fromTeam: '', fromGames: null,
+            fromGrade: '', fromComp: '', fromYear: '',
+            permitHost: null,
+            toClub: club, toClubName: cn, toTeam: '', toGames: null,
+            toComp: ts.comp, toYear: ts.year,
+            orgKind: 'season',
+            // The same object the roster row carries, so the two views agree.
+            bball: Object.keys(bb).length ? bb : null,
+            overlapDays: null, fewGames: false, possibleFillIn: false,
+          });
         }
       }
     }
@@ -1239,6 +1267,7 @@ function main() {
     log(`  placed on a roster as INFERRED     : ${rosterInferred}`);
     log(`  showing a bball grade and season   : ${seedWithAge}`);
     log(`  clubs gaining a new-to-football    : ${newToFootball.size}`);
+    log(`  emitted as a transfer row (kind new): ${newRows.length}`);
     log(`  already had a row that season      : ${inferredSuperseded}  (the real one wins)`);
     log(`  club is in no competition we hold  : ${inferredNoComp}`);
     log(`  that competition has no open season: ${inferredNoSeason}`);
@@ -1253,6 +1282,11 @@ function main() {
   // NET answer neither question — the same class of error the permit work
   // existed to remove. Its own column, excluded from NET, stated in ? About.
   out.newToFootball = Object.fromEntries([...newToFootball.entries()].sort((a, b) => b[1] - a[1]));
+  // ⚠️ APPENDED HERE, NOT PUSHED INTO `between`. out.transfers is built
+  // ~160 lines above this point and the two loops that follow it index
+  // fromGrade and correct ages over the three original kinds; a 'new' row has
+  // neither a from-season nor an age, so it joins the array after both.
+  if (newRows.length) out.transfers = out.transfers.concat(newRows);
   // ⚠️ ASSIGNED HERE, NOT BESIDE out.permitAway. It was, and `const
   // newToFootball` is declared 50 lines further down — a TDZ ReferenceError
   // that killed the run on the first fixture. `node --check` passes it, and

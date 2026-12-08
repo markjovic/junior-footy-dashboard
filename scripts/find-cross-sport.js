@@ -2,7 +2,7 @@
 // scripts/find-cross-sport.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'find-cross-sport v16 2026-12-08 real-team-index-shape';
+const VERSION = 'find-cross-sport v17 2026-12-08 carry-the-name';
 
 //
 // Finds football registrations for children football has never seen, using the
@@ -634,7 +634,7 @@ async function enrich() {
   const seasonIdx = loadSeasons();
 
   let changed = 0, noShard = 0;
-  let gotAge = 0, gotSeason = 0, gotTeam = 0, gotBall = 0, staleAge = 0;
+  let gotAge = 0, gotSeason = 0, gotTeam = 0, gotBall = 0, staleAge = 0, gotName = 0;
   for (const s of seeds) {
     if (!s || !s.uuid) continue;
     const v = all.get(s.uuid);
@@ -642,6 +642,10 @@ async function enrich() {
     const before = JSON.stringify(s);
     const bb = basketballOf(v);
     const d = basketballDetail(v, teamIdx, seasonIdx) || {};
+    // ⚠️ THE NAME FIRST. Seeds written before v17 have none at all, and
+    // build-transfers falls back to `s.name`, so filling it here is the whole
+    // fix — no walk and no PlayHQ call needed.
+    if (v.name && s.name !== v.name) { s.name = v.name; gotName++; }
     if (bb) { s.bball = bb; gotBall++; }
     if (d.age) { s.likelyAge = d.age; gotAge++; }
     else if (d.ageStale) { delete s.likelyAge; staleAge++; }
@@ -655,6 +659,7 @@ async function enrich() {
   log(`  seeds in the file            : ${seeds.length}`);
   log(`  not in the stattrack index   : ${noShard}`);
   log(`  changed                      : ${changed}`);
+  log(`  name filled in from the shard: ${gotName}`);
   log(`  basketball totals            : ${gotBall}`);
   log(`  age (season recent enough)   : ${gotAge}`);
   log(`  age withheld as too old      : ${staleAge}`);
@@ -924,6 +929,12 @@ async function catchment() {
     byClub.set(nm, (byClub.get(nm) || 0) + 1);
     checked[uuid] = { at, outcome: 'registered', club: lio.id };
     hits.push({ uuid, club: lio.id, clubName: nm, known: !!clubName(lio.id),
+      // ⚠️ THE NAME COMES FROM THE SHARD, and v16 dropped it. Every seeded
+      // row rendered as "(no name)" because nothing downstream has one:
+      // PlayHQ gives these players no team and no registration record to
+      // read a name from, and the stattrack shard is the only place it
+      // exists. A roster of 75 nameless rows is not a roster.
+      name: (all.get(uuid) || {}).name || null,
       likelyAge: (ageMap && ageMap.get(uuid)) || null,
       bball: basketballOf(all.get(uuid)),
       detail: basketballDetail(all.get(uuid), teamIdx, seasonIdx) });
@@ -999,6 +1010,7 @@ async function catchment() {
     const e = { uuid: h.uuid, club: h.club, clubName: h.clubName,
       note: 'found via stattrack — 0 teams, lastInteractedOrganisation',
       added: TODAY };
+    if (h.name) e.name = h.name;
     // ⚠️ NAMED `likelyAge`, NOT `age`. Anything reading this file has to see
     // in the key that it is an estimate from another sport.
     // ⚠️ THE RESOLVED AGE WINS over CS_AGE_MAP: it is computed from this
