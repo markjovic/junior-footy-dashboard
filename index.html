@@ -826,6 +826,36 @@ body{overflow-x:hidden}
 }
 .tv-tag.tv-new{background:rgba(168,85,247,.14);border:1px solid rgba(168,85,247,.34);color:#a855f7}
 .tv-newcount{color:#a855f7}
+/* ⚠️ THE CONTROLS STICK, AND THE COLUMN HEADINGS STICK UNDER THEM. Scrolling
+   a 326-club table put the filters and the column headings off screen together,
+   so a number half way down the page had no label and no filter context.
+
+   TWO VARIABLES, NOT ONE. --sticky-top is the bottom edge of the page header;
+   --sticky-top2 is the bottom edge of whichever .ctl-bar is on screen, and the
+   table headings anchor to THAT. With both on --sticky-top they stack on top of
+   one another and the headings disappear behind the filters.
+
+   ⚠️ NO overflow ON ANY ANCESTOR OF THESE. overflow-x:auto computes overflow-y
+   to auto, which makes a scroll container, and a sticky child then anchors to
+   the container instead of the viewport — it looks exactly like sticky that
+   does not work. .main uses overflow-x:clip for this reason; keep it that way. */
+.ctl-bar{position:sticky;top:var(--sticky-top,52px);z-index:20;
+  background:var(--bg);padding:10px 0 6px;margin-top:-10px}
+/* ⚠️ .tvs-tbl, NOT .fv-sum. The transfers SUMMARY table is .tvs-tbl and it
+   had no sticky rule of any kind — the careful one written for .fv-sum was
+   never going to reach it. Checked by selector, not assumed. */
+.tvs-tbl th{position:sticky;top:var(--sticky-top2,var(--sticky-top,52px));z-index:3;
+  background:var(--bg)}
+.fv-sum th{top:var(--sticky-top2,var(--sticky-top,52px))}
+.tv-sec{position:sticky;top:var(--sticky-top2,var(--sticky-top,52px));z-index:2;background:var(--bg)}
+@media (max-width:720px){
+  .ctl-bar{position:static;margin-top:0;padding:0}
+  .tv-sec{position:static}
+  .tvs-tbl th{position:static}
+}
+.tv-sum-legend{display:flex;flex-wrap:wrap;gap:4px 14px;padding:6px 2px 10px;
+  font-size:10px;color:var(--tx3);font-family:'DM Mono',monospace;letter-spacing:.3px}
+.tv-sum-legend b{color:var(--tx2);font-weight:600;letter-spacing:1px}
 </style>
 </head>
 <body>
@@ -835,7 +865,7 @@ body{overflow-x:hidden}
 <div id="toast-host"></div>
 <header class="hdr">
   <div class="logo">Local Footy <span>Dashboard</span></div>
-  <span class="hdr-meta" style="font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:var(--gold);background:rgba(240,192,64,0.1);border:1px solid rgba(240,192,64,0.25);border-radius:4px;padding:2px 8px">v1.50</span>
+  <span class="hdr-meta" style="font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:var(--gold);background:rgba(240,192,64,0.1);border:1px solid rgba(240,192,64,0.25);border-radius:4px;padding:2px 8px">v1.51</span>
   <span id="dev-badge" style="display:none;font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:#f97316;background:rgba(249,115,22,0.1);border:1px solid rgba(249,115,22,0.3);border-radius:4px;padding:2px 8px">DEV MODE</span>
   <button class="hdr-btn" id="filter-toggle" onclick="toggleSidebar()" style="display:none">⊟ Filters</button>
   <span class="fv-switch" id="view-switch" style="display:none">
@@ -1028,6 +1058,7 @@ body{overflow-x:hidden}
          season selector — a 2027 season has no games, ladder or results, so
          selecting it would empty every other panel on the page. -->
     <div id="transfers-view" style="display:none">
+      <div class="ctl-bar">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
         <input id="tv-search" type="search" placeholder="Search player or club"
                oninput="setTransferSearch(this.value)" autocomplete="off"
@@ -1075,6 +1106,7 @@ body{overflow-x:hidden}
         <button class="hdr-btn" onclick="openHelp('transfers')"
           title="Where this comes from, and what it cannot see">? About</button>
       </div>
+      </div>
       <div id="tv-body"></div>
     </div>
 
@@ -1084,6 +1116,7 @@ body{overflow-x:hidden}
          scorers, so it cannot be a card on a dashboard scoped to one season and
          one age. It reads its own file and is not gated on a loaded season. -->
     <div id="rosters-view" style="display:none">
+      <div class="ctl-bar">
       <div class="rv-bar">
         <select id="rv-season" class="rv-sel" onchange="setRosterSeason(this.value)"></select>
         <select id="rv-age" class="rv-sel" onchange="setRosterAge(this.value)"></select>
@@ -1104,6 +1137,7 @@ body{overflow-x:hidden}
           title="Clear the club, source and search filters">CLEAR</button>
         <button class="hdr-btn" onclick="openHelp('rosters')"
           title="Where this comes from, and what it cannot see">? About</button>
+      </div>
       </div>
       <div id="rv-body"></div>
     </div>
@@ -1351,7 +1385,7 @@ body{overflow-x:hidden}
       <div style="display:flex;flex-direction:column;gap:10px">
         <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;padding:6px 10px;background:var(--s2);border-radius:var(--r)">
           <span style="color:var(--tx3);font-family:'DM Mono',monospace;letter-spacing:0.5px">VERSION</span>
-          <span style="color:var(--gold);font-family:'DM Mono',monospace;font-weight:500">v1.50</span>
+          <span style="color:var(--gold);font-family:'DM Mono',monospace;font-weight:500">v1.51</span>
         </div>
 
 
@@ -4024,14 +4058,26 @@ function renderTransfers() {
     const th = (c, label, tip) =>
       '<th class="tvs-th' + (c === k ? ' on' : '') + '" onclick="setTransferSum(\'' + c + '\')"' +
       ' title="' + tvEsc(tip) + '">' + label + arrow(c) + '</th>';
+    // ⚠️ ON SCREEN, NOT ON HOVER. Every column already carried a title
+    // attribute and not one of them was readable without knowing to hover a
+    // three-letter heading. Six abbreviations with no key is a table nobody
+    // can check your working against.
+    parts.push('<div class="tv-sum-legend">' +
+      '<span><b>OUT</b> left the club</span>' +
+      '<span><b>IN</b> joined from another club</span>' +
+      '<span><b>NET</b> IN minus OUT</span>' +
+      '<span><b>MID</b> of those, moved mid-season</span>' +
+      '<span><b>NO TEAM</b> of those, registered but not yet in a team</span>' +
+      '<span><b>NEW</b> never played football here — not a transfer, not in NET</span>' +
+      '</div>');
     parts.push('<table class="tvs-tbl"><thead><tr>' +
       th('club', 'Club', 'Sort by club name') +
       th('out', 'OUT', 'Players who left. Click to sort.') +
       th('in', 'IN', 'Players who joined. Click to sort.') +
       th('net', 'NET', 'IN minus OUT. Click to sort.') +
-      th('mid', 'MID', 'A SUBSET of OUT and IN: the moves inside a season rather than between two. Click to sort.') +
-      th('lead', 'NO TEAM', 'A SUBSET of OUT and IN: registered with a club but not yet placed in a team. Click to sort.') +
-      th('neu', 'NEW', 'NEW TO FOOTBALL — registered with this club and never played football in any competition we hold. NOT a transfer and NOT in NET: they did not leave anybody. Found through the basketball repo. Click to sort.') +
+      th('mid', 'MID-SEASON', 'A SUBSET of OUT and IN: the moves inside a season rather than between two. Click to sort.') +
+      th('lead', 'NO TEAM YET', 'A SUBSET of OUT and IN: registered with a club but not yet placed in a team. Click to sort.') +
+      th('neu', 'NEW TO FOOTBALL', 'NEW TO FOOTBALL — registered with this club and never played football in any competition we hold. NOT a transfer and NOT in NET: they did not leave anybody. Found through the basketball repo. Click to sort.') +
       '</tr></thead><tbody>' +
       rows.map(r => '<tr>' +
         '<td onclick="openTransferFlow(' + "'" + tvEsc(String(r.club).replace(/'/g, "\\'")) + "'" + ')" ' +
@@ -6383,6 +6429,22 @@ function syncStickyTop() {
   const root = document.documentElement;
   if (root.style.getPropertyValue('--sticky-top') !== next) {
     root.style.setProperty('--sticky-top', next);
+  }
+  // ⚠️ THE SECOND SHELF. Column headings stick under the filter bar, not
+  // under the page header, or the two land on the same line and the headings
+  // are hidden behind the filters.
+  //
+  // ⚠️ THE VISIBLE ONE. Every view has its own .ctl-bar and all but one are
+  // display:none; offsetParent is null for those, so the hidden ones are
+  // skipped rather than measured as zero-height and winning the comparison.
+  let bar = null;
+  for (const el of document.querySelectorAll('.ctl-bar')) {
+    if (el.offsetParent !== null) { bar = el; break; }
+  }
+  const px2 = bar ? Math.max(px, Math.round(bar.getBoundingClientRect().bottom)) : px;
+  const next2 = px2 + 'px';
+  if (root.style.getPropertyValue('--sticky-top2') !== next2) {
+    root.style.setProperty('--sticky-top2', next2);
   }
 }
 // The flag is RAISED BEFORE scheduling and cleared by the callback itself, not
