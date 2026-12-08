@@ -321,6 +321,7 @@ body{overflow-x:hidden}
 .tvs-pos{color:var(--green)}
 .tvs-neg{color:var(--red)}
 .tvs-zero{color:var(--tx2)}
+.tvs-new{color:#a855f7}
 .tvs-flow{background:var(--s2);border:1px solid var(--b1);border-radius:var(--r);
   padding:10px 12px;margin:8px 0 14px}
 .tvs-flow-hd{display:flex;align-items:center;justify-content:space-between;gap:10px;
@@ -766,6 +767,9 @@ body{overflow-x:hidden}
 .rv-src-r{background:rgba(240,192,64,.12);border:1px solid rgba(240,192,64,.3);color:var(--gold)}
 .rv-src-i{background:rgba(168,85,247,.12);border:1px solid rgba(168,85,247,.32);color:#a855f7}
 .rv-age-guess{color:#a855f7;border-bottom:1px dotted rgba(168,85,247,.5);cursor:help}
+.rv-bball{font-family:'DM Mono',monospace;font-size:10px;color:#a855f7;cursor:help;
+  background:rgba(168,85,247,.08);border:1px solid rgba(168,85,247,.22);
+  border-radius:3px;padding:1px 6px;flex:0 1 auto;min-width:0}
 .rv-det{font-family:'DM Mono',monospace;font-size:10px;color:var(--tx2);flex:0 1 auto;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rv-where{font-family:'DM Mono',monospace;font-size:10px;color:var(--tx3);flex:1 1 200px;
@@ -829,7 +833,7 @@ body{overflow-x:hidden}
 <div id="toast-host"></div>
 <header class="hdr">
   <div class="logo">Local Footy <span>Dashboard</span></div>
-  <span class="hdr-meta" style="font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:var(--gold);background:rgba(240,192,64,0.1);border:1px solid rgba(240,192,64,0.25);border-radius:4px;padding:2px 8px">v1.44</span>
+  <span class="hdr-meta" style="font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:var(--gold);background:rgba(240,192,64,0.1);border:1px solid rgba(240,192,64,0.25);border-radius:4px;padding:2px 8px">v1.49</span>
   <span id="dev-badge" style="display:none;font-family:'DM Mono',monospace;font-size:10px;font-weight:500;letter-spacing:1px;color:#f97316;background:rgba(249,115,22,0.1);border:1px solid rgba(249,115,22,0.3);border-radius:4px;padding:2px 8px">DEV MODE</span>
   <button class="hdr-btn" id="filter-toggle" onclick="toggleSidebar()" style="display:none">⊟ Filters</button>
   <span class="fv-switch" id="view-switch" style="display:none">
@@ -1344,7 +1348,7 @@ body{overflow-x:hidden}
       <div style="display:flex;flex-direction:column;gap:10px">
         <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;padding:6px 10px;background:var(--s2);border-radius:var(--r)">
           <span style="color:var(--tx3);font-family:'DM Mono',monospace;letter-spacing:0.5px">VERSION</span>
-          <span style="color:var(--gold);font-family:'DM Mono',monospace;font-weight:500">v1.44</span>
+          <span style="color:var(--gold);font-family:'DM Mono',monospace;font-weight:500">v1.49</span>
         </div>
 
 
@@ -3163,12 +3167,33 @@ function tvAgeKey(a) {
 // ⚠️ A LEAD IS NOT A MOVE AND IS COUNTED SEPARATELY. It has no season and no
 // date — it says only that PlayHQ now lists the player at another club — so
 // folding it into IN and OUT would state something the data cannot support.
-function tvClubTotals(rows) {
+// ⚠️ `neu` DOES NOT COME FROM A ROW, because a new-to-football player is
+// not a transfer and has no transfer row. build-transfers counts them per
+// `compName|club` and the map is read here, matched against the season on
+// screen — keyed by season precisely so a 2026 view shows none of them
+// rather than all of them, which is how permitAway (club name only) behaves
+// and why it is not the model.
+function tvClubTotals(rows, year, comp) {
   const m = new Map();
   const get = (name) => {
-    if (!m.has(name)) m.set(name, { club: name, out: 0, in: 0, lead: 0, mid: 0 });
+    if (!m.has(name)) m.set(name, { club: name, out: 0, in: 0, lead: 0, mid: 0, neu: 0 });
     return m.get(name);
   };
+  // The key is `<compName>|<club>`, e.g. "EFNL 2027|Norwood (…)". The view
+  // holds the year and the competition separately, so both are matched here
+  // rather than rebuilding a label and hoping the two spellings agree.
+  const nf = (S.transfers || {}).newToFootball || {};
+  if (year) {
+    for (const [k, n] of Object.entries(nf)) {
+      const cut = k.indexOf('|');
+      if (cut < 1) continue;
+      const cn = k.slice(0, cut);
+      const m2 = /^(.*?)\s*\b(20\d\d)\b\s*$/.exec(cn);
+      if (!m2 || m2[2] !== String(year)) continue;
+      if (comp && m2[1].trim() !== comp) continue;
+      get(k.slice(cut + 1)).neu += n;
+    }
+  }
   // ⚠️ ONE RULE, SHARED WITH THE LIST. Until v1.25 a lead was held out of OUT
   // and IN and counted only in `lead`, while the list folded it into the
   // direction it points — so Norwood read "19 out · 25 in" above the list and
@@ -3187,6 +3212,9 @@ function tvClubTotals(rows) {
     if (t.kind === 'lead') { get(from).lead++; get(to).lead++; }
     if (t.kind === 'in-season') { get(from).mid++; get(to).mid++; }
   }
+  // ⚠️ NET IS IN MINUS OUT AND NOTHING ELSE. A new-to-football player did
+  // not leave another club, so counting them here would make NET answer two
+  // questions at once and neither of them well.
   for (const v of m.values()) v.net = v.in - v.out;
   return [...m.values()];
 }
@@ -3963,7 +3991,7 @@ function renderTransfers() {
     // listing Heathmont, North Ringwood and everyone else Norwood had dealt
     // with — the counterparties, directly under a panel headed Norwood. The
     // rows were right; the question they answered was not the one asked.
-    const rows = tvClubTotals(shown)
+    const rows = tvClubTotals(shown, S.transferYear || '', S.transferComp || '')
       .filter(r => !S.transferClub || r.club === S.transferClub)
       .sort((a, b) => {
       if (k === 'club') return dir * a.club.localeCompare(b.club);
@@ -3984,6 +4012,7 @@ function renderTransfers() {
       th('net', 'NET', 'IN minus OUT. Click to sort.') +
       th('mid', 'MID', 'A SUBSET of OUT and IN: the moves inside a season rather than between two. Click to sort.') +
       th('lead', 'NO TEAM', 'A SUBSET of OUT and IN: registered with a club but not yet placed in a team. Click to sort.') +
+      th('neu', 'NEW', 'NEW TO FOOTBALL — registered with this club and never played football in any competition we hold. NOT a transfer and NOT in NET: they did not leave anybody. Found through the basketball repo. Click to sort.') +
       '</tr></thead><tbody>' +
       rows.map(r => '<tr>' +
         '<td onclick="openTransferFlow(' + "'" + tvEsc(String(r.club).replace(/'/g, "\\'")) + "'" + ')" ' +
@@ -3991,6 +4020,7 @@ function renderTransfers() {
         '<td>' + r.out + '</td><td>' + r.in + '</td>' +
         '<td class="' + cls(r.net) + '">' + (r.net > 0 ? '+' : '') + r.net + '</td>' +
         '<td>' + (r.mid || '') + '</td><td>' + (r.lead || '') + '</td>' +
+        '<td' + (r.neu ? ' class="tvs-new"' : '') + '>' + (r.neu || '') + '</td>' +
         '</tr>').join('') +
       '</tbody></table>');
     // ⚠️ THE COLUMN RULES ARE IN THE HEADER TOOLTIPS AND IN ? ABOUT. Both
@@ -4407,6 +4437,12 @@ function rvOpen(uuid, sid, src) {
 // that season's games and goals. The two are visibly different statements and
 // are never run together into one figure.
 function rvDetailHTML(row, clubId) {
+  // ⚠️ A CLUB ONLY ROW HAS NOTHING TO SAY HERE. "no previous season" is
+  // true of them by definition — football has never seen them, which is what
+  // the CLUB ONLY badge already says — so printing it spends the widest
+  // column on the row restating the badge. The BBALL span uses that space
+  // for the only thing actually known about them.
+  if (row.s === 'i') return '';
   if (row.s === 'p') {
     const bits = [];
     if (row.gp) bits.push(`${row.gp} game${row.gp === 1 ? '' : 's'}`);
@@ -4456,23 +4492,59 @@ function rvRowHTML(row, sid, where, clubId) {
   const nm = toProperCase(row.n || '') || '(no name)';
   const det = rvDetailHTML(row, clubId);
   const car = rvCareer(row);
+  // ⚠️ THE ONLY THING KNOWN ABOUT A CLUB ONLY PLAYER. Football has no game,
+  // no team and no age for them — the row would be a name and a badge. Their
+  // basketball record is what we DO hold, and it says whether this is an
+  // established junior athlete or a first-timer at everything.
+  //
+  // ⚠️ LABELLED BBALL, ALWAYS. `row.gp` on every other row means FOOTBALL
+  // games; this is a different sport and the reader is given no chance to
+  // read it as the same number.
+  const bb = row.b && typeof row.b === 'object' ? row.b : null;
+  // ⚠️ THE GRADE IS NEVER SHOWN WITHOUT ITS SEASON. "U13" beside a 2027
+  // roster reads as a 2027 age group. It is not one: it is the youngest
+  // grade this player appeared in during a BASKETBALL season, and the year
+  // bases differ — a U13 in Winter 2026 is U14 for football 2027, and a
+  // "Summer 2026/27" grade spans two years. So the two are rendered as one
+  // phrase, "U13 in Summer 2026/27", which cannot be misread as a football
+  // age, and nothing is filtered by it (the row carries no `a`).
+  //
+  // ⚠️ NO SEASON, NO GRADE. A grade with nothing to date it is the exact
+  // thing this change removed, so the fallback drops the grade and keeps the
+  // season — never the other way round.
+  const bbWhen = bb
+    ? (bb.age && bb.season ? `${bb.age} in ${bb.season}` : (bb.season || ''))
+    : '';
+  const bbTxt = bb ? [
+    bbWhen,
+    bb.team || '',
+    bb.gp ? `${bb.gp} games` : '',
+  ].filter(Boolean).join(' \u00b7 ') : '';
+  const bbTip = bb ? [
+    'From the basketball record \u2014 this player has never played football in any competition held here. Not football games or goals.',
+    bb.age ? 'The age group is the YOUNGEST grade they played in that basketball season. A junior may play up but never down, so it is their own age group or an upper bound on it. It is a BASKETBALL age in a BASKETBALL season \u2014 football age groups use a different year base, so it is not converted and it does not drive the age filter.' : '',
+    bb.gender ? 'Gender: ' + bb.gender : '',
+    bb.pts ? 'Career points: ' + bb.pts : '',
+    bb.seasons ? 'Seasons of basketball: ' + bb.seasons : '',
+  ].filter(Boolean).join('\n') : '';
+  const bbSpan = bbTxt
+    ? `<span class="rv-bball" title="${tvEsc(bbTip)}">BBALL ${tvEsc(bbTxt)}</span>`
+    : '';
   return '<div class="rv-row">' +
     `<span class="rv-nm" onclick="rvOpen('${tvEsc(row.u)}','${tvEsc(sid)}','${row.s === 'p' ? 'p' : 'r'}')" ` +
     `title="Open this player">${tvEsc(nm)}</span>` +
     `<span class="rv-prev">${det}</span>` +
-    `<span class="rv-car">${tvEsc(car)}</span>` +
+    `<span class="rv-car">${tvEsc(car)}</span>` + bbSpan +
     (where ? `<span class="rv-where">${tvEsc(where)}</span>` : '') +
     '<span class="rv-right">' +
-      // ⚠️ AN ESTIMATED AGE IS MARKED, NOT PRINTED PLAIN. A CLUB ONLY row's
-      // age comes from the player's BASKETBALL grade — the youngest they
-      // played, which is their own age group or an upper bound, because a
-      // junior may play up but never down. Rendering it in the same span as a
-      // real age would turn a cross-sport estimate into a stated fact.
-      (row.a
-        ? (row.s === 'i'
-            ? `<span class="rv-age rv-age-guess" title="Estimated from this player\u2019s basketball grade \u2014 the youngest they played, which is their own age group or higher. Football has no age for them yet.">${tvEsc(row.a)}?</span>`
-            : `<span class="rv-age">${tvEsc(row.a)}</span>`)
-        : '') + rvSrcTag(row.s) +
+      // ⚠️ NO AGE CHIP ON A CLUB ONLY ROW. v1.48 put the basketball grade
+      // here as "U13?". A chip in this position is a football age group and
+      // the age dropdown filters on it, so a grade from a basketball season
+      // on a different year base was a silent one-year error on every seeded
+      // row. The grade now appears only inside the BBALL line, next to the
+      // season that gives it its meaning. build-transfers v32 leaves `a`
+      // empty on these rows, so this branch simply never fires for them.
+      (row.a ? `<span class="rv-age">${tvEsc(row.a)}</span>` : '') + rvSrcTag(row.s) +
     '</span>' +
     '</div>';
 }
@@ -4570,6 +4642,12 @@ function renderRosters() {
     const a = teamAgeOf(c, t); if (a) ages.add(a);
     const g = teamGradeOf(c, t); if (g) grades.add(g);
   }));
+  // ⚠️ TEAMS ONLY — the dropdown is a list of FOOTBALL age groups. v1.48
+  // also harvested ages off unassigned rows, which at that point carried a
+  // basketball grade; that put a cross-sport estimate into a football filter.
+  // v32 of build-transfers leaves those rows without an age, so there is
+  // nothing to harvest and the club-only players sit outside the age filter
+  // — correct, because football has no age group for them yet.
   if (S.rosterAge && !ages.has(S.rosterAge)) S.rosterAge = '';
   if (S.rosterGrade && !grades.has(S.rosterGrade)) S.rosterGrade = '';
   const ageSel = document.getElementById('rv-age');
@@ -9514,6 +9592,11 @@ const HELP = [
       BASKETBALL grade — the youngest they played, which is their own age
       group or an upper bound on it, since a junior may play up but never
       down. It is not football's view of their age and it may be a year out.
+      What IS shown for them is their <b>basketball</b> record — marked
+      <b>BBALL</b> — because that is the only thing known about a child
+      football has never seen: whether they are an established junior athlete
+      or new to organised sport. Those games and points are BASKETBALL and are
+      never football games or goals.<br><br>
       Use the CLUB ONLY button to see them on their own.<br><br>
       The search box looks across every season and club, not just the one on
       screen. Registrations are refreshed by an overnight sweep, so a signature
