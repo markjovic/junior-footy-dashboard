@@ -29,11 +29,11 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'mode — probe (default) calls PlayHQ. enrich attaches basketball detail to seeds already found, with NO call. catchment makes NO call at all: it tallies which basketball labels actually produce players in our competitions, using the 36,250 uuids already in both repos.'
+        description: 'mode — probe (default) calls PlayHQ for new candidates. verify re-checks EVERY existing seed against publicProfileStatistics and writes phqSeasons (one call each, ~10 min for 5,489); build-transfers refuses to call a seed new to football until this has run. enrich attaches basketball detail with NO call. catchment makes NO call at all.'
         required: false
         default: 'probe'
         type: choice
-        options: ['probe', 'catchment', 'enrich']
+        options: ['probe', 'verify', 'catchment', 'enrich']
       fields:
         description: 'fields — catchment mode only. Shard value fields to read labels from. Default history,sports.'
         required: false
