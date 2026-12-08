@@ -1,0 +1,61 @@
+# .github/workflows/probe-seed-history.yml
+#
+# Does publicProfileTeams return a player's OLD teams, or only current ones?
+#
+# ⚠️ READ-ONLY. Nothing is written or committed. It samples players whose
+# history we ALREADY KNOW from our own season files and checks what PlayHQ says
+# about them — a rate, not an anecdote.
+#
+# ⚠️ IT HOLDS THE DATA-WRITE GROUP. It writes nothing, but it shares the PlayHQ
+# call budget and must not run beside a walk.
+
+name: Probe seed history
+
+on:
+  workflow_dispatch:
+    inputs:
+      sample:
+        description: 'sample — players per latest-played year. 12 across 5 years is about 120 calls.'
+        required: false
+        default: '12'
+        type: string
+      seeds:
+        description: 'seeds — how many current seed players to re-check. 40 is about 80 calls.'
+        required: false
+        default: '40'
+        type: string
+      pace_ms:
+        description: 'pace_ms — delay between calls. 900 is about 66/min, inside the measured 75/min ceiling.'
+        required: false
+        default: '900'
+        type: string
+
+concurrency:
+  group: playhq-data-write
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - name: Probe
+        env:
+          PSH_SAMPLE: ${{ github.event.inputs.sample }}
+          PSH_SEEDS: ${{ github.event.inputs.seeds }}
+          PSH_PACE_MS: ${{ github.event.inputs.pace_ms }}
+        run: |
+          if [ ! -f scripts/probe-seed-history.js ]; then
+            echo "scripts/probe-seed-history.js is not in this checkout — commit it first."
+            exit 1
+          fi
+          node --version
+          node scripts/probe-seed-history.js
