@@ -2,7 +2,7 @@
 // scripts/find-cross-sport.js
 
 // ⚠️ THE VERSION GOES AT THE TOP, visible without scrolling past the comments.
-const VERSION = 'find-cross-sport v17 2026-12-08 carry-the-name';
+const VERSION = 'find-cross-sport v18 2026-12-08 no-age-cut';
 
 //
 // Finds football registrations for children football has never seen, using the
@@ -127,17 +127,13 @@ function basketballOf(v) {
 const TEAM_INDEX = String(process.env.CS_TEAM_INDEX || 'data/team-index.json');
 const SEASON_INDEX = String(process.env.CS_SEASON_INDEX || 'data/sports-index.json');
 const AGE_RE2 = /\bU\s?(\d{1,2})\b/i;
-// ⚠️ A THREE-YEAR-OLD AGE IS NOT AN AGE. The youngest-grade rule gives the
-// player's age group IN THAT SEASON. Put a 2025 U12 on a 2027 roster and it
-// reads as "this child is U12 now" — wrong by however many years have
-// passed, and worse, the age FILTER would then place them in U12.
-//
-// So the age is carried only when the season it came from is recent. Beyond
-// that the season and team are still shown, and the team name usually
-// carries the age anyway ("Knox Raiders U12 Girls"), but no age chip is
-// written and nothing is filtered by it. Better no age than a confident
-// wrong one.
-const AGE_MAX_DAYS = Math.max(1, Number(process.env.CS_AGE_MAX_DAYS || 450));
+// ⚠️ THE AGE IS NEVER WITHHELD FOR BEING OLD. v15 dropped any age from a
+// season more than 450 days back, on the grounds that a bare "U12" chip beside
+// a 2027 roster reads as "this child is U12 now". That was true of the chip,
+// and the chip is gone: the grade is only ever shown as "U12 in Winter 2024",
+// which dates itself and cannot be misread. The cut was withholding 806 real
+// ages to solve a problem the display no longer has, so it is gone with it.
+// Nothing downstream filters on this value.
 // ⚠️ THE AGE IS IN THE GRADE, NOT THE TEAM NAME. Run #9 showed the real
 // team-index shape: { "2020": [ {id, n, sid, comp, grade} ] } — keyed by
 // YEAR, holding ARRAYS, the name in `n` and the grade in `grade`
@@ -252,17 +248,8 @@ function basketballDetail(v, teams, seasons) {
     const num = t.a ? Number(t.a.slice(1)) : 0;
     if (num && num < lowest) { lowest = num; age = t.a; }
   }
-  const sd = best.s && best.s.d ? String(best.s.d).slice(0, 10) : '';
-  let staleDays = null;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(sd)) {
-    const [yy, mo, da] = sd.split('-').map(Number);
-    staleDays = Math.round((Date.now() - Date.UTC(yy, mo - 1, da)) / 86400000);
-  }
   const out = {};
-  if (age) {
-    if (staleDays === null || staleDays <= AGE_MAX_DAYS) out.age = age;
-    else { out.ageStale = age; out.staleDays = staleDays; }
-  }
+  if (age) out.age = age;
   if (best.s && best.s.n) out.season = best.s.n;
   if (names.length) out.team = names[0];
   return Object.keys(out).length ? out : null;
@@ -634,7 +621,7 @@ async function enrich() {
   const seasonIdx = loadSeasons();
 
   let changed = 0, noShard = 0;
-  let gotAge = 0, gotSeason = 0, gotTeam = 0, gotBall = 0, staleAge = 0, gotName = 0;
+  let gotAge = 0, gotSeason = 0, gotTeam = 0, gotBall = 0, gotName = 0;
   for (const s of seeds) {
     if (!s || !s.uuid) continue;
     const v = all.get(s.uuid);
@@ -648,7 +635,6 @@ async function enrich() {
     if (v.name && s.name !== v.name) { s.name = v.name; gotName++; }
     if (bb) { s.bball = bb; gotBall++; }
     if (d.age) { s.likelyAge = d.age; gotAge++; }
-    else if (d.ageStale) { delete s.likelyAge; staleAge++; }
     if (d.season) { s.bbSeason = d.season; gotSeason++; }
     if (d.team) { s.bbTeam = d.team; gotTeam++; }
     if (JSON.stringify(s) !== before) changed++;
@@ -661,8 +647,7 @@ async function enrich() {
   log(`  changed                      : ${changed}`);
   log(`  name filled in from the shard: ${gotName}`);
   log(`  basketball totals            : ${gotBall}`);
-  log(`  age (season recent enough)   : ${gotAge}`);
-  log(`  age withheld as too old      : ${staleAge}`);
+  log(`  grade from the latest season : ${gotAge}`);
   log(`  season label                 : ${gotSeason}`);
   log(`  team name                    : ${gotTeam}`);
   if (DRY) { log(''); log('DRY RUN — seed-players.json is unchanged.'); process.exit(2); }
