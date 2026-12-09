@@ -324,7 +324,7 @@
       "competitions": [
         {
           "id": "a9dec88a",
-          "name": "AFL Barwon FNL"
+          "name": "Barwon Football Netball"
         }
       ],
       "seasons": [
@@ -332,7 +332,7 @@
           "id": "b0819752",
           "name": "2027",
           "competitionId": "a9dec88a",
-          "competitionName": "AFL Barwon FNL",
+          "competitionName": "Barwon Football Netball",
           "startDate": "2026-11-01",
           "endDate": "2027-10-30",
           "status": "ACTIVE",
@@ -342,7 +342,7 @@
           "id": "cfa23107",
           "name": "2026",
           "competitionId": "a9dec88a",
-          "competitionName": "AFL Barwon FNL",
+          "competitionName": "Barwon Football Netball",
           "startDate": "2025-11-01",
           "endDate": "2026-10-31",
           "status": "COMPLETED",
@@ -352,7 +352,7 @@
           "id": "6918c9aa",
           "name": "2025",
           "competitionId": "a9dec88a",
-          "competitionName": "AFL Barwon FNL",
+          "competitionName": "Barwon Football Netball",
           "startDate": "2024-11-01",
           "endDate": "2025-10-31",
           "status": "COMPLETED",
@@ -362,7 +362,7 @@
           "id": "a7b7807f",
           "name": "2024",
           "competitionId": "a9dec88a",
-          "competitionName": "AFL Barwon FNL",
+          "competitionName": "Barwon Football Netball",
           "startDate": "2023-11-01",
           "endDate": "2024-10-31",
           "status": "COMPLETED",
@@ -372,7 +372,7 @@
           "id": "e09955f8",
           "name": "2023",
           "competitionId": "a9dec88a",
-          "competitionName": "AFL Barwon FNL",
+          "competitionName": "Barwon Football Netball",
           "startDate": "2022-11-01",
           "endDate": "2023-10-31",
           "status": "COMPLETED",
@@ -382,7 +382,7 @@
           "id": "bc4ccadc",
           "name": "2022",
           "competitionId": "a9dec88a",
-          "competitionName": "AFL Barwon FNL",
+          "competitionName": "Barwon Football Netball",
           "startDate": "2021-11-01",
           "endDate": "2022-10-31",
           "status": "COMPLETED",
@@ -1020,6 +1020,16 @@
         }
       ],
       "seasons": [
+        {
+          "id": "f89e7359",
+          "name": "2027",
+          "competitionId": "e698385f",
+          "competitionName": "Southern Football Netball League",
+          "startDate": "2027-03-26",
+          "endDate": "2027-09-25",
+          "status": "UPCOMING",
+          "retired": false
+        },
         {
           "id": "aea5195c",
           "name": "2026",
@@ -1679,6 +1689,25 @@
       },
       "state": "complete",
       "stateAt": "2026-09-07T01:00:36.140Z"
+    },
+    {
+      "org": "3f7be677",
+      "orgName": "Southern Football Netball League",
+      "seasonId": "f89e7359",
+      "seasonName": "2027",
+      "compName": null,
+      "competitionId": "e698385f",
+      "status": "UPCOMING",
+      "startDate": "2027-03-26",
+      "endDate": "2027-09-25",
+      "retired": false,
+      "file": "data/orgs/3f7be677-current.json",
+      "phases": {
+        "results": false,
+        "players": false
+      },
+      "state": "upcoming",
+      "stateAt": "2026-12-09T03:52:06.056Z"
     },
     {
       "org": "3f7be677",
@@ -2611,7 +2640,7 @@
       "stateAt": "2026-09-07T01:00:36.140Z"
     }
   ],
-  "lastSeasonDiscovery": "2026-12-08T06:13:01.873Z",
+  "lastSeasonDiscovery": "2026-12-09T03:52:20.938Z",
   "clubs": {
     "34253694": {
       "name": "Mooroolbark (Eastern Football Netball League)",
