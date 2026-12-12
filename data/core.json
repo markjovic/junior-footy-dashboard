@@ -20847,7 +20847,7 @@
       "file": "data/seasons/1c5d3dfb-core.json",
       "seasonId": "1c5d3dfb",
       "kind": "core",
-      "bytes": 876315
+      "bytes": 876321
     },
     {
       "file": "data/seasons/1c5d3dfb-players.json",
@@ -21085,5 +21085,5 @@
     }
   ],
   "lastClubIndex": "2026-08-19T12:29:46.710Z",
-  "lastFixtureFetch": "2026-12-05T13:13:48.326Z"
+  "lastFixtureFetch": "2026-12-12T13:15:07.493Z"
 }
