@@ -2871,6 +2871,22 @@
       "phqCheckedAt": "2026-12-08"
     },
     {
+      "uuid": "04cb753d-9a3f-4f96-9784-0ea022191d21",
+      "club": "9ec8d9ea",
+      "clubName": "Lysterfield",
+      "note": "found via stattrack — 0 teams, lastInteractedOrganisation",
+      "added": "2026-12-20",
+      "name": "Zara Wiki",
+      "bbSeason": "2027",
+      "bbTeam": "Rowville Rockets G10.1",
+      "bball": {
+        "gender": "Girls",
+        "gp": 21,
+        "pts": 138,
+        "seasons": 4
+      }
+    },
+    {
       "uuid": "04dcffc9-2db6-4d57-8beb-6e45bac5a412",
       "club": "e6ac9d80",
       "clubName": "Altona Juniors",
@@ -36211,6 +36227,20 @@
       "name": "Lennox Dickinson",
       "phqSeasons": [],
       "phqCheckedAt": "2026-12-08"
+    },
+    {
+      "uuid": "3f105b9f-52e5-4664-bbc2-1001142d1e13",
+      "club": "ff08ba6e",
+      "clubName": "Knox (Eastern Football Netball League)",
+      "note": "found via stattrack — 0 teams, lastInteractedOrganisation",
+      "added": "2026-12-20",
+      "name": "Zara Byrne",
+      "likelyAge": "U23",
+      "bbSeason": "Summer 2026/27",
+      "bbTeam": "KSC Phoenix U23 Girls 3",
+      "bball": {
+        "seasons": 12
+      }
     },
     {
       "uuid": "3f202ad9-2be6-4a7c-8ac4-3ab27a413327",
@@ -82089,6 +82119,19 @@
       }
     },
     {
+      "uuid": "90878ea9-cfea-4c68-a721-5cf2a6a4758d",
+      "club": "6b16740a",
+      "clubName": "Mount Eliza Junior Football Club",
+      "note": "found via stattrack — 0 teams, lastInteractedOrganisation",
+      "added": "2026-12-20",
+      "name": "Henry Egen",
+      "bbSeason": "Summer 2026/27",
+      "bbTeam": "Kingston Comets Blaze",
+      "bball": {
+        "seasons": 3
+      }
+    },
+    {
       "uuid": "9088258a-a43a-440f-9685-5c335ae5e37e",
       "club": "b1d64289",
       "clubName": "Mulgrave",
@@ -104130,6 +104173,19 @@
       }
     },
     {
+      "uuid": "b6b72c78-bab0-4f2c-bd51-443f0344179c",
+      "club": "7a54b1a3",
+      "clubName": "Surrey Park Junior Football Club",
+      "note": "found via stattrack — 0 teams, lastInteractedOrganisation",
+      "added": "2026-12-20",
+      "name": "Rhys Pratt",
+      "bbSeason": "2027",
+      "bbTeam": "Blackburn B18.1",
+      "bball": {
+        "seasons": 24
+      }
+    },
+    {
       "uuid": "b6c763c5-60f0-4169-8091-215256ca68ed",
       "club": "4094618a",
       "clubName": "Ferntree Gully Eagles (Eastern Football Netball League)",
@@ -111696,6 +111752,20 @@
         "y": 2022,
         "name": "2022",
         "club": "Knox (Eastern Football Netball League)"
+      }
+    },
+    {
+      "uuid": "c3b3ddff-b6fe-44ca-b2cd-c6c71bfe4b95",
+      "club": "6b16740a",
+      "clubName": "Mount Eliza Junior Football Club",
+      "note": "found via stattrack — 0 teams, lastInteractedOrganisation",
+      "added": "2026-12-20",
+      "name": "James Whittaker",
+      "likelyAge": "U8",
+      "bbSeason": "Summer 2026/27",
+      "bbTeam": "Mt Eliza Meteors U8 Boys Rogers",
+      "bball": {
+        "seasons": 3
       }
     },
     {
